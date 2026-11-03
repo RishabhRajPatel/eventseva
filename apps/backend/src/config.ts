@@ -32,6 +32,10 @@ export interface AppConfig {
   dbPoolMax: number;
   /** From CLOUDINARY_URL (cloudinary://key:secret@cloud); unset = uploads switched off. */
   cloudinary?: { cloudName: string; apiKey: string; apiSecret: string };
+  /** 'local' writes uploads to disk instead of Cloudinary (development only). */
+  mediaStorage: 'cloudinary' | 'local';
+  /** Where 'local' keeps them, relative to the working directory. */
+  mediaDir?: string;
   /** EventSeva as it appears on commission invoices (PLATFORM_LEGAL_NAME, PLATFORM_ADDRESS, PLATFORM_GSTIN). */
   platform: { name: string; address: string | null; gstin: string | null };
   /** 32-byte key for bank account numbers and admin 2FA secrets (BANK_DETAILS_KEY, base64). */
@@ -117,6 +121,37 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (paymentProvider === 'razorpay' && !(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET && env.RAZORPAY_WEBHOOK_SECRET)) {
     throw new Error('RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET are required');
   }
+  // Razorpay's own keys say which mode they are for, and getting it wrong is silent either way:
+  // test keys in production take no money while the site says every booking is paid, and live keys
+  // on a test box charge real cards. Neither shows up until someone looks at a bank statement.
+  if (paymentProvider === 'razorpay' && env.RAZORPAY_KEY_ID) {
+    const live = env.RAZORPAY_KEY_ID.startsWith('rzp_live_');
+    const test = env.RAZORPAY_KEY_ID.startsWith('rzp_test_');
+    if (!live && !test) {
+      throw new Error('RAZORPAY_KEY_ID must start with rzp_live_ or rzp_test_');
+    }
+    if (isProduction && test) {
+      throw new Error('RAZORPAY_KEY_ID is a test key (rzp_test_): production would take no money while every booking showed as paid');
+    }
+    // A live key outside production is how real cards get charged by a smoke test. Allowed only
+    // when someone has said so on purpose, which is the record that the charge was intended.
+    if (!isProduction && live && env.ALLOW_LIVE_PAYMENTS !== 'yes') {
+      throw new Error('RAZORPAY_KEY_ID is a live key (rzp_live_) but NODE_ENV is not production. Real money would move. Set ALLOW_LIVE_PAYMENTS=yes to confirm that is intended.');
+    }
+  }
+
+  // Uploads go to Cloudinary, or to this server's disk while developing. Local storage is lost
+  // whenever the container restarts, so production never gets to choose it.
+  const mediaStorage = env.MEDIA_STORAGE === 'local' ? 'local' : 'cloudinary';
+  if (isProduction && mediaStorage === 'local') {
+    throw new Error('MEDIA_STORAGE=local is for development only; set CLOUDINARY_URL instead');
+  }
+  const cloudinary = parseCloudinaryUrl(env.CLOUDINARY_URL);
+  // Without this the server starts happily and every upload answers UPLOAD_NOT_CONFIGURED — so the
+  // first vendor to try to onboard finds out, instead of the deploy.
+  if (isProduction && mediaStorage === 'cloudinary' && !cloudinary) {
+    throw new Error('CLOUDINARY_URL is required when MEDIA_STORAGE=cloudinary: photos, documents and vendor onboarding all fail without it');
+  }
 
   const bankDetailsKey = dataKeyFrom(env, isProduction);
 
@@ -140,7 +175,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     razorpayWebhookSecret: env.RAZORPAY_WEBHOOK_SECRET || undefined,
     bookingSweepSec: Number(env.BOOKING_SWEEP_SEC ?? 60),
     dbPoolMax: positiveInt(env.DB_POOL_MAX, 10),
-    cloudinary: parseCloudinaryUrl(env.CLOUDINARY_URL),
+    cloudinary,
+    mediaStorage,
+    mediaDir: env.MEDIA_DIR || undefined,
     bankDetailsKey,
     platform: { name: env.PLATFORM_LEGAL_NAME || 'EventSeva', address: env.PLATFORM_ADDRESS || null, gstin: env.PLATFORM_GSTIN || null },
     firebase: parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT),

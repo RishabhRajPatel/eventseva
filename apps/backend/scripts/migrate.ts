@@ -14,11 +14,22 @@ export function upSection(sql: string): string {
   return sql.slice(start + '-- migrate:up'.length, end === -1 ? undefined : end);
 }
 
+/**
+ * One number, any number, as long as it never changes: two API servers starting at once must ask
+ * for the same lock to queue behind each other.
+ */
+const LOCK_ID = 8_241_993_117_004_55;
+
 export async function migrate(databaseUrl: string, log: (msg: string) => void = console.log): Promise<string[]> {
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
   const applied: string[] = [];
   try {
+    // Deploys replace more than one API container at a time, and they all run this on the way up.
+    // Without the lock they race: the second one's INSERT hits the primary key, its migration rolls
+    // back, and that container dies on boot. With it, the second simply waits and then finds there
+    // is nothing left to do. The lock is held until this connection closes in the `finally` below.
+    await client.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
     await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (version varchar(128) PRIMARY KEY)');
     const done = new Set((await client.query('SELECT version FROM schema_migrations')).rows.map((r) => r.version));
     const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
