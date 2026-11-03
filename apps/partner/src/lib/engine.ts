@@ -104,58 +104,17 @@ export const usesEngine = (type: BookingType | undefined) => !!type && type !== 
 
 export const fieldLabel = (f: Pick<FieldDef, 'label'>, lang: Language) => (lang === 'hi' ? f.label.hi : f.label.en);
 
-/** Form state keeps numbers as typed text; booleans, choices and lists as they are. */
-export type FieldValues = Record<string, unknown>;
-
-export function initialValues(fields: FieldDef[], saved: Record<string, unknown> = {}): FieldValues {
-  const out: FieldValues = {};
-  for (const f of fields) {
-    const v = saved[f.key];
-    if (v === undefined || v === null) continue;
-    out[f.key] = f.type === 'number' ? String(v) : v;
-  }
-  return out;
-}
-
-export type FieldError = 'required' | 'invalid';
-
-/** Same checks as checkValues() on the server, so the vendor sees them before saving. */
-export function fieldErrors(fields: FieldDef[], values: FieldValues): Record<string, FieldError> {
-  const errors: Record<string, FieldError> = {};
-  for (const f of fields) {
-    const v = values[f.key];
-    const empty = v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
-    if (empty) {
-      if (f.required) errors[f.key] = 'required';
-      continue;
-    }
-    if (f.type === 'number') {
-      const n = Number(String(v).trim());
-      if (!Number.isFinite(n) || (f.min !== undefined && n < f.min) || (f.max !== undefined && n > f.max)) errors[f.key] = 'invalid';
-    } else if (f.type === 'text' && String(v).trim().length > (f.maxLength ?? 500)) {
-      errors[f.key] = 'invalid';
-    }
-  }
-  return errors;
-}
-
-/** The values to send: numbers as numbers, text trimmed, empty answers left out. */
-export function toValues(fields: FieldDef[], values: FieldValues): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const f of fields) {
-    const v = values[f.key];
-    if (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)) continue;
-    if (f.type === 'number') out[f.key] = Number(String(v).trim());
-    else if (f.type === 'text') {
-      const s = String(v).trim();
-      if (s) out[f.key] = f.key === 'registration' ? normaliseRegistration(s) : s;
-    } else out[f.key] = v;
-  }
-  return out;
-}
-
-/** "up 70 ab-1234" → "UP70AB1234", as the server stores it. */
-export const normaliseRegistration = (text: string) => text.toUpperCase().replace(/[^A-Z0-9]/g, '');
+// The resource form's arithmetic now lives in @eventseva/app-shared, so the dashboard checks a car
+// exactly as this app does. Re-exported here because the screens import it from this file.
+export {
+  initialValues,
+  fieldErrors,
+  toValues,
+  normaliseRegistration,
+  noHireMode,
+  type FieldValues,
+  type FieldError,
+} from '@eventseva/app-shared';
 
 // ---------- pricing ----------
 
@@ -330,34 +289,8 @@ export function toRules(
 
 // ---------- vehicles, drivers, staff, halls ----------
 
-/** What the vendor lists for their category: cars and drivers, a hall, artists or staff. */
-export function resourceKinds(setup: Pick<ServiceSetup, 'bookingType' | 'resourceKind' | 'staffKind'>): ResourceKind[] {
-  if (setup.resourceKind === 'vehicle') return ['vehicle', 'driver'];
-  if (setup.resourceKind === 'venue') return ['venue'];
-  if (setup.resourceKind === 'artist') return ['artist'];
-  if (setup.bookingType === 'staffing' || setup.staffKind) return ['staff'];
-  return [];
-}
-
-export const DOC_TYPES: Partial<Record<ResourceKind, { type: string; required: boolean }[]>> = {
-  vehicle: [
-    { type: 'vehicle_rc', required: true },
-    { type: 'vehicle_insurance', required: true },
-    { type: 'vehicle_permit', required: false },
-    { type: 'vehicle_puc', required: false },
-  ],
-  driver: [
-    { type: 'driver_licence', required: true },
-    { type: 'police_verification', required: false },
-  ],
-};
-
-/** Required documents not yet uploaded (or rejected), so the vendor knows what blocks verification. */
-export const missingDocs = (r: Pick<VendorResource, 'kind' | 'documents'>) =>
-  (DOC_TYPES[r.kind] ?? []).filter((d) => d.required && !r.documents.some((x) => x.docType === d.type && x.status !== 'rejected')).map((d) => d.type);
-
-/** Vehicles and drivers need EventSeva's check before customers can book them. */
-export const bookable = (r: Pick<VendorResource, 'status' | 'verification'>) => r.status === 'active' && (r.verification === 'approved' || r.verification === 'not_required');
+// Shared with the vendor dashboard; see the note above the other re-exports.
+export { resourceKinds, DOC_TYPES, missingDocs, bookable } from '@eventseva/app-shared';
 
 // ---------- car trips ----------
 

@@ -1,10 +1,10 @@
+// The text itself lives in @eventseva/app-shared/src/i18n, shared with the vendor dashboard.
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import type { Language } from '@eventseva/app-shared';
-import en from './en.json';
-import hi from './hi.json';
+import { partnerResources as resources } from '@eventseva/app-shared/src/i18n';
 
-export const resources = { en: { translation: en }, hi: { translation: hi } } as const;
+export { resources };
 
 // English by default; Hindi only when the vendor picks it (Profile → Language) or it is
 // their saved choice on the server.

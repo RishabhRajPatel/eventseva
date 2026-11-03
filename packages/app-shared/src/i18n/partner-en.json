@@ -444,6 +444,7 @@
   "form": {
     "required": "This is required.",
     "short": "Too short — please write a little more.",
+    "invalid": "That does not look right.",
     "tooLong": "This is too long.",
     "optional": "(optional)",
     "gstin": "Enter the 15-character GST number, e.g. 09ABCDE1234F1Z5."
@@ -485,7 +486,8 @@
     "radiusAny": "Anywhere",
     "radiusHint": "Requests from further away are still allowed; the customer is told you may charge for travel.",
     "gstin": "GST number",
-    "gstinHint": "Needed only if you charge GST. Customers get a tax invoice in your name."
+    "gstinHint": "Needed only if you charge GST. Customers get a tax invoice in your name.",
+    "cityMissing": "Pick what service you offer. If the city list has not loaded, reload the page and try again."
   },
   "photos": {
     "title": "Photos & videos",
@@ -678,6 +680,7 @@
     "emptyTitle": "No notifications",
     "emptyBody": "Booking requests, payments and messages will show up here.",
     "allRead": "All notifications marked as read.",
+    "new": "New",
     "unreadLabel": "Unread: {{title}}"
   },
   "help": {
@@ -767,7 +770,7 @@
     "notFound": "We couldn't find this. It may have been removed — pull down to refresh.",
     "otpServiceBusy": "We can't send codes to new numbers right now. Please try again in a few hours.",
     "ownVendor": "You can't book your own business.",
-    "partnerAppOnly": "Please log in again in the EventSeva Partner app.",
+    "partnerAppOnly": "Please log in again as a vendor.",
     "paymentTimeOver": "The time to pay has run out, so this booking was released.",
     "payoutAlreadyPaid": "This payout has already been sent to the bank.",
     "quantityRequired": "Enter how many you need.",
@@ -875,7 +878,8 @@
     "allDone_other": "{{count}} files added. Customers see them after the team approves them.",
     "allFailed_one": "The file was not added. The reason is shown under the photos.",
     "allFailed_other": "{{count}} files were not added. The reasons are shown under the photos.",
-    "someFailed": "{{done}} added, {{failed}} not added. The reasons are shown under the photos."
+    "someFailed": "{{done}} added, {{failed}} not added. The reasons are shown under the photos.",
+    "sizeUnknown": "This browser could not read that image. Save it as JPG or PNG and try again."
   },
   "trip": {
     "title": "Distance and arrival",
@@ -1210,7 +1214,10 @@
     "breaks": "Daily breaks",
     "breaksHint": "From-to, India time, separated by commas, e.g. 13:00-14:00.",
     "maxConcurrent": "Bookings you can do at the same time",
-    "maxConcurrentHint": "If you have several teams. Empty: one at a time."
+    "maxConcurrentHint": "If you have several teams. Empty: one at a time.",
+    "howPriced": "How it is priced",
+    "rate": "Rate",
+    "answerType": "Kind of answer"
   },
   "engine": {
     "title": "Services & bookings",
@@ -1621,5 +1628,46 @@
       "deposit_return": "Deposit returned",
       "refund": "Refund given"
     }
+  },
+  "web": {
+    "nav": {
+      "dashboard": "Dashboard",
+      "services": "Services",
+      "bookings": "Bookings",
+      "calendar": "Calendar",
+      "inventory": "Rentals",
+      "earnings": "Earnings",
+      "business": "Business",
+      "reviews": "Reviews",
+      "logout": "Log out",
+      "menu": "Menu",
+      "photos": "Photos",
+      "resources": "Cars & halls",
+      "messages": "Messages"
+    },
+    "signIn": {
+      "heading": "Vendor log in",
+      "why": "Use the same number as your Partner app. We send a 6-digit code by SMS.",
+      "expired": "Your session ended. Please log in again.",
+      "customerSite": "Looking to book something? Go to EventSeva"
+    },
+    "shell": {
+      "title": "Vendor dashboard",
+      "notLoggedIn": "Log in to open your dashboard.",
+      "startBusiness": "Set up your business to start taking bookings.",
+      "underReview": "Your business is being checked. We will tell you as soon as it is live.",
+      "rejected": "Your business was not approved. Please fix what is noted and send it again.",
+      "onHold": "Your business is on hold. Please contact support."
+    },
+    "loadFailed": "Could not load this. Please try again.",
+    "saved": "Saved",
+    "resources": {
+      "title": "Cars, halls and people",
+      "subtitle": "What your services are booked against. A car or driver is checked by EventSeva before customers can book it.",
+      "noneForCategory": "Your category books your own team, so there is nothing to register here. Set up what you offer under",
+      "noneYet": "Nothing added yet.",
+      "papersMissing": "Upload the required papers so EventSeva can verify this."
+    },
+    "itemsHint": "One line for each thing included."
   }
 }

@@ -1,6 +1,7 @@
+import { translations } from '@eventseva/app-shared/src/i18n';
 import i18n, { setLanguage } from './index';
-import en from './en.json';
-import hi from './hi.json';
+
+const { en, hi } = translations;
 
 // Node built-ins, typed here because the app does not ship @types/node.
 const fs: {

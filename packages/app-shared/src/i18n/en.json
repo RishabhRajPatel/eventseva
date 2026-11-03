@@ -425,6 +425,7 @@
     "title": "Notifications",
     "emptyTitle": "No notifications",
     "emptyBody": "Booking updates and messages will show up here.",
+    "markAll": "Mark all read",
     "new": "New"
   },
   "saved": {
@@ -1138,5 +1139,137 @@
     "cardLabel": "{{name}}. {{count}} services. {{price}}",
     "homeEntry": "EventSeva packages",
     "homeEntrySub": "Tent, DJ and catering booked together"
+  },
+  "web": {
+    "nav": {
+      "home": "Home",
+      "search": "Find vendors",
+      "packages": "Packages",
+      "offers": "Offers",
+      "cart": "Cart",
+      "bookings": "My bookings",
+      "account": "Account",
+      "login": "Log in",
+      "logout": "Log out",
+      "language": "भाषा / Language",
+      "cartCount_one": "{{count}} item in the cart",
+      "cartCount_other": "{{count}} items in the cart"
+    },
+    "hero": {
+      "title": "Everything your event needs, booked in one place",
+      "subtitle": "Halls, DJs, cooks, photographers and more in Prayagraj — real prices, real dates.",
+      "cta": "Find vendors",
+      "ctaPackages": "See packages"
+    },
+    "home": {
+      "categories": "What are you looking for?",
+      "featured": "Popular right now",
+      "packagesTitle": "Book it all together",
+      "howTitle": "How it works",
+      "step1": "Pick what you need",
+      "step1Body": "Browse vendors in Prayagraj, compare real prices and read reviews.",
+      "step2": "Check your date",
+      "step2Body": "Pick the date and time; only what is really free can be booked.",
+      "step3": "Pay the advance",
+      "step3Body": "Pay a part online to confirm. The rest goes to the vendor at the event.",
+      "noCategories": "Categories are on their way."
+    },
+    "footer": {
+      "tagline": "Event services in Prayagraj.",
+      "support": "Help and support",
+      "privacy": "Privacy policy",
+      "deletion": "Delete my account",
+      "app": "Get the Android app",
+      "rights": "© {{year}} EventSeva, प्रयागराज"
+    },
+    "find": {
+      "heading": "Vendors in Prayagraj",
+      "filters": "Filters",
+      "category": "Category",
+      "allCategories": "All categories",
+      "query": "Search by name or area",
+      "queryPlaceholder": "DJ, tent house, Civil Lines …",
+      "apply": "Apply",
+      "clear": "Clear filters",
+      "results_one": "{{count}} vendor",
+      "results_other": "{{count}} vendors",
+      "more": "Show more"
+    },
+    "signIn": {
+      "heading": "Log in to book",
+      "why": "We send a 6-digit code by SMS. There is no password to remember.",
+      "expired": "Your session ended. Please log in again.",
+      "toContinue": "Log in to carry on"
+    },
+    "account": {
+      "title": "My account",
+      "profile": "Profile",
+      "events": "My events",
+      "bookings": "My bookings",
+      "saved": "Saved vendors",
+      "notifications": "Notifications",
+      "messages": "Messages",
+      "yourName": "Your name",
+      "language": "Language",
+      "savedChanges": "Saved",
+      "noBookings": "You have not booked anything yet.",
+      "bookingDetail": "Booking",
+      "money": "Money",
+      "cancelTitle": "Cancel this booking",
+      "invoice": "Invoice",
+      "answers": "What you told the vendor",
+      "notLoggedIn": "Log in to see this.",
+      "checkout": "Pay with the rest of this cart",
+      "myEvents": "My events",
+      "reschedule": "Change or extend",
+      "review": "Leave a review"
+    },
+    "eventPicker": {
+      "pick": "Which event is this for?",
+      "create": "New event",
+      "none": "You have no events yet.",
+      "needed": "Pick an event before adding anything to the cart."
+    },
+    "cartPage": {
+      "heading": "Your cart",
+      "review": "Review and send",
+      "oneEvent": "Everything in one cart is for the same event."
+    },
+    "oops": {
+      "notFound": "We could not find that page",
+      "notFoundBody": "The link may be old, or the vendor may no longer be listed.",
+      "home": "Go to the home page",
+      "loadFailed": "Could not load this. Please try again.",
+      "retry": "Try again"
+    },
+    "a11y": {
+      "skip": "Skip to the main content",
+      "loading": "Loading",
+      "vendorPhoto": "Photo of {{name}}"
+    },
+    "vendor": {
+      "travels": "Usually travels up to {{km}} km"
+    },
+    "book": {
+      "needPin": "Pick the place on the map below so the vendor can work out the distance.",
+      "useVenue": "My event venue",
+      "locationDenied": "Your browser would not share your location. Allow it, or use your event venue.",
+      "locationFailed": "Could not get your location. Check your connection and try again.",
+      "availability": "Checking what is free…",
+      "closedThatDay": "The vendor does not work that day.",
+      "priceTitle": "Price",
+      "addToCart": "Add to cart",
+      "bookNow": "Send booking request",
+      "loginToBook": "Log in to book",
+      "quoteFailed": "Could not price this. Change the date or time and try again.",
+      "startUnavailable": "Not available at that time.",
+      "needs": {
+        "plan": "Choose how you want to book.",
+        "count": "Enter how many.",
+        "countRange": "That number is outside what this vendor takes.",
+        "route": "Add where the car should pick up and drop off.",
+        "answers": "Answer the questions above to see the price."
+      }
+    }
   }
 }
