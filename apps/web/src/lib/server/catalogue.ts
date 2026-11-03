@@ -5,6 +5,7 @@
 // there to attach a token). Anything that belongs to one customer is fetched in the browser instead.
 import type { Category, City, CuratedPackage, Offer, Paged, PublicEngineService, VendorCard, VendorDetail } from '@eventseva/app-shared';
 import type { Language } from '@eventseva/core';
+import { isId } from '../ids';
 import { API_URL } from './tokens';
 
 /** Catalogue pages are the same for everyone, so a short shared cache is safe and worth having. */
@@ -46,10 +47,23 @@ export const getPackages = (lang: Language, eventType?: string) => get<{ items: 
 export const searchVendors = (lang: Language, query: { category?: string; q?: string; cityId?: number; page?: number; limit?: number; sort?: string }) =>
   get<Paged<VendorCard>>('/v1/vendors', lang, query);
 
-export const getVendor = (lang: Language, id: string) => get<VendorDetail>(`/v1/vendors/${id}`, lang);
+/**
+ * An id out of the URL that is not an id at all is a missing vendor, not a failed request: the API
+ * answers 400 for it, and a page that only expects 404 would turn `/vendors/does-not-exist` into a
+ * 500. Answering 404 here is both the truthful status and one fewer request that could only fail.
+ *
+ * Deliberately narrow — the API's other 400s mean a real mistake in the query we sent, and those
+ * should keep surfacing as errors rather than quietly rendering as an empty page.
+ */
+async function byId<T>(id: string, path: (id: string) => string, lang: Language, query?: Record<string, string | number | undefined>): Promise<T> {
+  if (!isId(id)) throw new CatalogueError(404);
+  return get<T>(path(id), lang, query);
+}
+
+export const getVendor = (lang: Language, id: string) => byId<VendorDetail>(id, (v) => `/v1/vendors/${v}`, lang);
 
 export const getVendorServices = (lang: Language, id: string, eventType?: string) =>
-  get<{ items: PublicEngineService[] }>(`/v1/vendors/${id}/engine-services`, lang, { eventType });
+  byId<{ items: PublicEngineService[] }>(id, (v) => `/v1/vendors/${v}/engine-services`, lang, { eventType });
 
 /** What the home page needs, in one go; a part that fails leaves its section out rather than the page. */
 export async function getHome(lang: Language) {
