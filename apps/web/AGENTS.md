@@ -111,3 +111,13 @@ Public pages (home, search, vendor, packages) are server-rendered from `src/lib/
 so they are in the HTML for search engines; anything belonging to one customer is fetched in the
 browser through `/api`. Every page must work at 360 px and read sensibly on a desktop — the shared
 classes in `globals.css` (`.page`, `.with-aside`, `.grid`, `.chips`) already do this.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
