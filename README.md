@@ -1,21 +1,35 @@
 # EventSeva
 
 Event-services marketplace for Prayagraj: customers book halls, DJs, cooks, photographers and more for
-weddings, birthdays and pujas; vendors run their business from a separate Partner app; the EventSeva team
+weddings, birthdays and pujas — from the Android app or the website, whichever they prefer; vendors run
+their business the same way, from the Partner app or the dashboard at `/partner`; the EventSeva team
 approves vendors and handles money and complaints from an admin panel.
+
+Every front end is a thin client over one API. There is no web-only or app-only logic: prices,
+availability, holds and payments are decided in `apps/backend`, and the parts the screens share — building
+a booking request from answers, the cart, quantity rules, and the whole of what a vendor configures on a
+service — live in `packages/app-shared`, so a service built in a browser and one built on a phone come out
+identical. `apps/backend/test/cross-platform.spec.ts` proves it end to end, in both directions.
 
 | Folder | What | Stack |
 |---|---|---|
 | `apps/backend` | API (all business rules) | NestJS 11, PostgreSQL 16, plain SQL |
 | `apps/customer` | Customer app (Android first) | Expo SDK 58, expo-router |
 | `apps/partner` | Partner app for vendors | Expo SDK 58, expo-router |
+| `apps/web` | Customer website and vendor dashboard (`/partner`) | Next.js 16 |
 | `apps/admin` | Admin panel | Next.js 16 |
 | `database/` | All tables explained (`tables.md`), the whole schema (`schema.sql`), migrations | PostgreSQL 16 |
-| `packages/app-shared` | API client, types, theme, formatting, Cloudinary URLs | TypeScript |
+| `packages/app-shared` | API client, types, theme, formatting, Cloudinary URLs, booking-form and cart logic, English and Hindi text | TypeScript |
 | `packages/core` | Shared constants | TypeScript |
 | `docs/API.md` | Every API route, error code and status | |
 | `docs/DEPLOY.md` | Server setup with Docker, HTTPS, backups, smoke test | |
 | `docs/PHONE_TEST.md` | Checklist for testing both apps on a real phone before a release | |
+| `docs/LAUNCH_CHECKLIST.md` | Everything to do, in order, to put this into production | |
+| `docs/ENVIRONMENT.md` | Every setting, grouped by what goes wrong if you get it wrong | |
+| `docs/MIGRATIONS.md` | Writing and running schema changes safely on a live database | |
+| `docs/BACKUP_RECOVERY.md` | Taking backups, testing a restore, and recovering for real | |
+| `docs/ANDROID_RELEASE.md` | Building both apps and getting them onto Play | |
+| `docs/reports/` | What has and has not been verified: payments, SMS and media, security, and the go/no-go assessment | |
 | `design/` | Design boards (open the `.dc.html` files in a browser) | |
 
 ## Run it locally
@@ -27,12 +41,20 @@ pnpm install
 
 # API (http://localhost:3000)
 cd apps/backend
-cp .env.example .env          # set DATABASE_URL; leave CLOUDINARY_URL empty unless you have real keys
-                              # (the placeholder in .env.example stops the API from starting)
+cp .env.example .env          # set DATABASE_URL. Photos and videos are written to this machine
+                              # (MEDIA_STORAGE=local); leave CLOUDINARY_URL empty — the
+                              # placeholder in .env.example stops the API from starting
 set -a && . ./.env && set +a  # nothing here loads .env by itself: in production Docker passes it in
 pnpm migrate                  # applies database/migrations
 ADMIN_PASSWORD='a-long-password' pnpm create-admin you@example.com super   # prints the 2FA secret
 pnpm build && pnpm start      # OTP codes are printed in this log while OTP_PROVIDER=console
+
+# Website (http://localhost:3002) and the vendor dashboard (http://localhost:3002/partner)
+cd apps/web && cp .env.example .env.local && pnpm dev
+# With MEDIA_STORAGE=local on the API, set NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME=http://localhost:3000
+# so photos come from the API instead of Cloudinary.
+# The two have separate logins: a customer logs in at /login, a vendor at /partner/login with the
+# same number they use in the Partner app. One person can be both, in one browser.
 
 # Admin panel (http://localhost:3001)
 cd apps/admin && cp .env.example .env.local && pnpm dev

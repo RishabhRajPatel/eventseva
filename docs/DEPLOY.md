@@ -1,16 +1,21 @@
 # Deploying EventSeva
 
-The server side is three parts: PostgreSQL 16, the API (`apps/backend/Dockerfile`) and the admin panel
-(`apps/admin/Dockerfile`, which also serves the public privacy and account-deletion pages). The apps are
-built separately with EAS and only need the API's HTTPS address.
+The server side is four parts: PostgreSQL 16, the API (`apps/backend/Dockerfile`), the customer website
+(`apps/web/Dockerfile`) and the admin panel (`apps/admin/Dockerfile`, which also serves the public
+privacy and account-deletion pages). The apps are built separately with EAS and only need the API's
+HTTPS address.
 
-`docker-compose.yml` runs all three on one machine. That is enough for launch in Prayagraj; the same
+`docker-compose.yml` runs all four on one machine. That is enough for launch in Prayagraj; the same
 images also run on Railway, Render or a cloud VM with a managed Postgres.
+
+The website keeps each customer's tokens in httpOnly cookies on its own server, so it must be served
+over HTTPS from a name customers visit directly — not behind a path on another domain.
 
 ## What you need first
 
 - A Linux server in India (2 vCPU, 4 GB RAM is plenty to start) with Docker and Docker Compose.
-- Two DNS names pointing at it, for example `api.eventseva.in` and `admin.eventseva.in`.
+- Three DNS names pointing at it, for example `eventseva.in` (the website), `api.eventseva.in` and
+  `admin.eventseva.in`.
 - The accounts and keys listed under "Settings" below. Keep them in a password manager, never in git or chat.
 
 ## Settings (`apps/backend/.env`)
@@ -61,6 +66,9 @@ curl http://localhost:3000/health                  # {"ok":true}
 Put a reverse proxy in front. With Caddy, which gets and renews certificates by itself:
 
 ```
+eventseva.in {
+	reverse_proxy 127.0.0.1:3002
+}
 api.eventseva.in {
 	reverse_proxy 127.0.0.1:3000
 }
@@ -68,6 +76,9 @@ admin.eventseva.in {
 	reverse_proxy 127.0.0.1:3001
 }
 ```
+
+The website's own `/api` is how customers' browsers reach the API, so `api.eventseva.in` only needs to
+be public for the apps and the Razorpay webhook.
 
 Then:
 

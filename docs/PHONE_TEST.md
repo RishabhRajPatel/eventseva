@@ -89,3 +89,55 @@ Tick each line. If something fails, note the phone model, Android version, scree
 - [ ] Deny location and camera permissions: the app explains and still works without them.
 - [ ] Small screen (5.5") and large font size (Settings → Display) still readable.
 - [ ] Delete account from Profile; logging in again starts a new account.
+
+## Website
+
+The website shares the API and the booking rules with the apps, and the cross-platform cases are
+tested against a real database (`apps/backend/test/cross-platform.spec.ts`). What no test can check
+is how it looks and behaves in a real browser, so walk this once per release.
+
+Start it with `cd apps/web && pnpm dev` (http://localhost:3002), pointing `API_URL` at the same API
+the phone uses. Do the whole list in Chrome on Android **and** in a desktop browser.
+
+- [ ] Home, search and a vendor page load with their content visible before JavaScript finishes
+      (throttle to "Slow 4G" in DevTools, or disable JavaScript and reload — the text should still
+      be there).
+- [ ] Filter by category and search by name: the URL changes and can be shared and reloaded.
+- [ ] Nothing scrolls sideways at 360 px wide. Check the vendor page, the booking form and the cart.
+- [ ] Log in with an OTP. The code arrives on the same number the app uses, and bookings made in the
+      app are in "My bookings" here.
+- [ ] Book a service: plans, date, start times (closed ones greyed out), questions, add-ons. The
+      price comes from the server and changes when a choice does.
+- [ ] Add two vendors to the cart, send it, then accept both in the Partner app: the checkout page
+      updates on its own within about twenty seconds.
+- [ ] Pay with Razorpay's test card. Closing the Razorpay window leaves the booking payable, not
+      broken; paying again uses the same order.
+- [ ] Cancel a booking: the figure shown before confirming is the one that is refunded.
+- [ ] Switch to Hindi in the header: the page reloads in Hindi, and a booking made in Hindi reads
+      the same in the app.
+- [ ] Log out, then press Back: no page still shows the previous customer's bookings.
+- [ ] Keyboard only (Tab, Enter, Space): the skip link works, chips and buttons are reachable, and
+      the focus ring is always visible.
+
+## Vendor dashboard
+
+The dashboard is the Partner app's other front door, over the same routes, and the cross-platform
+cases are tested against a real database. What a test cannot check is how it behaves in a browser.
+
+Open http://localhost:3002/partner and log in with the **same number** as the Partner app.
+
+- [ ] Logging in to the dashboard does not log you out of the customer site in the same browser,
+      and logging out of one leaves the other alone.
+- [ ] A number with no business yet lands on "set up your business"; after submitting, the banner
+      says it is being checked.
+- [ ] Add a service with two rate plans, a weekend price rule, an event type and one required
+      question of your own. It appears on the customer site at once, the booking form asks your
+      question, and the price follows the plan and the rule.
+- [ ] Edit the price. A booking already made keeps its own; a new quote shows the new one.
+- [ ] A request made on the customer site appears under "New" with its countdown, and accepting it
+      here shows as accepted on the customer side.
+- [ ] Block a slot in the calendar: the customer site stops offering it. Unblock it: it comes back.
+- [ ] Change the stock of a rented item below what bookings hold — the server refuses and says the
+      lowest it will take.
+- [ ] Nothing scrolls sideways at 360 px. The dashboard's nav scrolls on its own.
+- [ ] Switch to Hindi: the dashboard is in Hindi and so is the Partner app for that vendor.

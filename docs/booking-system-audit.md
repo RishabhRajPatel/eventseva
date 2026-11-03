@@ -217,3 +217,156 @@ Not built, and why:
 | Several bookings at once | `rules.maxConcurrent` for team services: a pool per service, under the pool lock; day view shows when every team is out; vendor calendar blocks still apply |
 | Date and time pickers | Date questions open the calendar; time questions show half-hour chips |
 | Phone checklist | No phone or emulator in this environment, and the apps do not include react-native-web. Instead `pnpm smoke` now walks the new checklist items against a real running API (55 checks, run in this round); the on-phone list is updated in PHONE_TEST.md |
+
+## 12. Fifth round: the website
+
+The brief this round was one unified platform across Android **and the web**. Audited first: the
+backend, both Expo apps and the admin panel already met nearly all of it — eight booking types,
+vendor-configurable services, atomic holds, Razorpay with verified and deduplicated webhooks, one
+database. What did not exist was a customer website: only the admin panel was web.
+
+So this round is `apps/web`, a Next.js 16 app on the same API, plus the moves that stop it becoming
+a second implementation of the same rules.
+
+### One source for the rules both front ends follow
+
+The server was already the only thing that prices or holds anything. What the two forms *shared* was
+still duplicated per platform, so it moved into `packages/app-shared` and the customer app now
+re-exports it from the same paths as before (its 144 tests pass unchanged):
+
+| Moved | From | Now |
+|---|---|---|
+| Form → request, which questions show, which start times work | `apps/customer/src/lib/engine.ts` | `booking-form.ts` |
+| The cart and which package still applies to it | `apps/customer/src/lib/cart.ts` | `cart-store.ts` (`createCart`; each front end owns its instance and storage) |
+| Rental quantities, dates, charged days | `apps/customer/src/lib/rental.ts` | `rental-form.ts` |
+| Indian mobile numbers | `apps/customer/src/lib/phone.ts` | `phone.ts` |
+| English and Hindi text | `apps/customer/src/i18n/*.json` | `src/i18n/*.json` (`web.*` added for site-only text) |
+
+A status, a unit, an event type and a refund rule therefore read the same on a phone and in a
+browser because they are the same string and the same function, not because two copies agree.
+
+### What the website does
+
+Discovery (home, categories, search with filters, vendor pages with photos and reviews) is rendered
+on the server so it is in the HTML for search engines. Everything belonging to one customer is
+fetched in the browser. The booking form draws itself from the service's own configuration — rate
+plans, booking mode, the category's questions then the vendor's, `showIf` conditions, add-ons, the
+day view — so a category an admin adds tomorrow books with no change here. Then: multi-vendor cart,
+all-or-none checkout, Razorpay, booking history with the server's money summary, server-priced
+cancellation, invoices. Rentals and the classic day-and-slot bookings are both covered.
+
+### Tokens in a browser
+
+The apps keep their tokens in SecureStore; a browser has no equivalent, so the token pair never
+reaches it. `/auth/login` puts it in **httpOnly** cookies and `/api/*` — a route handler, not a
+rewrite — attaches the access token on the way through and refreshes once on a 401. The routes that
+would hand a token back are refused by the proxy (`src/lib/server/proxy-rules.ts`, tested). What the
+browser can read is one cookie with the name and language the header draws. Refresh tokens rotate
+and a reused one closes every session, so refreshes are deduplicated per token.
+
+### Tests
+
+`apps/backend/test/cross-platform.spec.ts` (9 cases, real database and HTTP) covers the brief's
+cross-platform list: a service added in the Partner app is bookable on the website at once; a price
+change applies to the next booking and never to one already made; a total that moved between the
+quote and the request is refused rather than charged; booked on the website and accepted in the app,
+with both sides seeing the same move; one phone number is one account whichever way it logs in, and
+nobody else's; a retried request books once; two customers racing for the same hours leave one
+booking; a cart books every line or none and pays them in one order, with the second attempt
+refused; cancelling uses the policy saved on the booking and the figure the server previewed.
+
+`apps/web` has 11 unit tests for the parts worth isolating (the login redirect cannot leave the
+site, the user cookie fails closed, the proxy's blocklist).
+
+### Fixed along the way
+
+**The flaky CI failure from round four has a cause.** `reset()` in `test/helpers.ts` ran
+`TRUNCATE … CASCADE`, which takes ACCESS EXCLUSIVE on every table it reaches, one at a time. A
+request from the previous test that had not quite finished holds row locks in the other order, and
+the two deadlock: `reset` throws, and every test after it sees a database that was never emptied —
+`VENDOR_EXISTS`, `OTP_TOO_SOON`, a stale session. One lost race failed twenty suites, which is why
+the symptom looked nothing like the cause. It now waits a bounded time for the locks and retries,
+which is what a straggler finishing in milliseconds needs. Observed here: a full run with 21 of 31
+suites failing, and clean runs of the same commit minutes apart.
+
+### Not built, and why
+
+- **Address → map pin on the website.** The app uses Android's own geocoder, which a browser has no
+  equivalent of, and a maps key is a dependency on another company for one field. Car bookings
+  instead offer the event's venue pin or the browser's location; the typed address is sent with it.
+- **Chat and push.** Both exist in the API. The website shows bookings and their money; conversations
+  and web push are the obvious next slice.
+- **Vendor dashboard on the web.** Vendors still configure services from the Partner app. The API is
+  the same (`/v1/partner/*`), so this is a front end, not a backend, job.
+
+## 13. Sixth round: the vendor dashboard
+
+The other half of the same brief: vendors configure and run their business from either platform.
+`apps/web` now has a second route group, `/partner`, over the same `/v1/partner/*` routes the
+Partner app calls.
+
+### Two sessions in one browser
+
+The API scopes a token to the app it was issued for (`PartnerAppGuard`), and one person may be both
+a customer and a vendor — the person who books a photographer may also rent out chairs. So the
+dashboard keeps its own session rather than sharing one: `es_at_p` / `es_rt_p` beside `es_at` /
+`es_rt`, both httpOnly, and two proxies — `/api/*` for a customer, `/papi/*` for a vendor — that are
+one `createProxy` function with a different cookie namespace. The path decides which token is
+attached, not the request, so a page cannot ask for the other one's. Logging in to the dashboard
+never ends the customer's own login.
+
+The guard is one-way on purpose, and the spec now says so: a customer token on a vendor route is
+refused, while a vendor token on a customer route is fine, because booking something for yourself is
+not a privilege. `PARTNER_APP_ONLY`'s message was reworded — the code is the contract and did not
+change, but "use the Partner app" stopped being the whole answer the day the dashboard existed.
+
+### What moved to shared, again
+
+The same treatment as round five, for the vendor side. The Partner app re-exports from the same
+paths and its 146 tests pass unchanged:
+
+| Moved | From | Now |
+|---|---|---|
+| **Everything a vendor configures on a service** — plans, price rules, availability, their own questions with `showIf` | `apps/partner/src/lib/serviceConfig.ts` | `service-config-form.ts` |
+| Prices as a vendor types them | `apps/partner/src/lib/money.ts` | `vendor-money.ts` |
+| The month grid and what each slot can do | `apps/partner/src/lib/calendar.ts` | `vendor-calendar.ts` |
+| Grouping bookings and counting their deadlines | `apps/partner/src/lib/bookings.ts` | `vendor-bookings.ts` |
+| The Partner app's English and Hindi | `apps/partner/src/i18n/*.json` | `src/i18n/partner-*.json` |
+
+That is the part that matters for the brief: `toPlans`, `toPriceRules`, `toAvailability` and
+`toQuestions` are the only things that decide what a configured service looks like before the server
+checks it, and both front ends now run the same copy. A service built in a browser and one built on
+a phone are the same request.
+
+### What the dashboard does
+
+Log in; today's numbers; registration and onboarding through to submitting for review; the service
+builder (pricing model and rate, rate plans, price rules by weekday/date/event type, event types,
+working days, blocked dates, notice, breaks, teams, and the vendor's own questions with conditions),
+plus day-and-slot services and packages for the categories that use them; the change history of a
+service; bookings in the Partner app's four lists with its deadlines, accept (with a quotation price
+and a yes/no per extra), decline, cancel, event-day progress and change requests; the availability
+calendar with block and unblock per slot; rental stock and rental settings; earnings with payouts;
+reviews with replies.
+
+### Tests
+
+`cross-platform.spec.ts` grew to 11 cases. The two new ones are the round's point: a vendor
+configures a service with plans, a price rule, their own required question and an event type — then
+a customer on the website sees all of it, books on a plan, and the booking keeps the plan and the
+answer; and the one-way guard above.
+
+`apps/web` has 19 unit tests, including that the two session cookies are read only from their own
+names and that a forged business status is dropped rather than trusted.
+
+### Not built, and why
+
+- **Photos, documents and the bank account.** All three are signed uploads the API already has
+  routes for, and the browser flow is the one in `src/lib/upload.ts`. It is a page's worth of work
+  rather than a question — it simply was not reached.
+- **Cars, drivers and resources.** The service builder picks an existing resource when the category
+  needs one, but adding a vehicle and its papers is still the Partner app's.
+- **Cash collection and the rental fulfilment steps** (prepare → dispatch → deliver → return →
+  verify), including handover codes. These are things done standing next to the customer, so the
+  phone is the right place for them; the dashboard shows the booking but does not run them.
+- **Chat and notifications**, as in round five, for both sides.
