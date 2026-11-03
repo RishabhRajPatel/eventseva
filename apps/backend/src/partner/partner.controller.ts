@@ -32,7 +32,9 @@ export class PartnerAppGuard implements CanActivate {
   canActivate(ctx: ExecutionContext) {
     const auth = ctx.switchToHttp().getRequest().auth as AuthContext;
     if (auth.app !== 'partner') {
-      throw new AppError('PARTNER_APP_ONLY', 'Use the EventSeva Partner app for this.', HttpStatus.FORBIDDEN);
+      // The code stays; only the wording changed, because vendors now also have a dashboard in a
+      // browser and "use the app" is no longer the whole answer.
+      throw new AppError('PARTNER_APP_ONLY', 'Log in as a vendor to do this — in the Partner app or the vendor dashboard.', HttpStatus.FORBIDDEN);
     }
     return true;
   }

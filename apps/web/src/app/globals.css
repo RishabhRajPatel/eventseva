@@ -1,0 +1,661 @@
+/* EventSeva website: one global stylesheet. The palette is the one both apps use
+   (packages/app-shared/src/theme.ts, from design/Main.dc.html), so a vendor's page looks the same
+   on a phone and in a browser. Light-only, like the design boards. */
+
+:root {
+  --royal: #263baa;
+  --royal-dark: #1b2b80;
+  /* The Partner app's dark surface; the vendor dashboard uses it for the same reason. */
+  --indigo: #312e81;
+  --ink: #23262f;
+  --cream: #fff4d6;
+  --lavender: #e8deff;
+  --lilac: #d9b8ff;
+  --peach: #ffd6a5;
+  --mint: #b7f7d4;
+  --mint-light: #ddfbef;
+  --white: #ffffff;
+  --muted: #4a4e5c;
+  /* Borders that must be seen (inputs, unselected chips): 3:1 on white and cream (WCAG 1.4.11). */
+  --line: #8a7bb8;
+  --line-soft: #e4dcf5;
+  --danger: #b42318;
+  --danger-bg: #fde8e7;
+  --success-ink: #0b5c36;
+  --warning-ink: #7a3e00;
+  --warning-bg: #fff6e8;
+
+  --radius-sm: 0.625rem;
+  --radius: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-pill: 999px;
+  --focus: 0 0 0 3px var(--white), 0 0 0 5px var(--royal);
+  --shadow: 0 1px 2px rgb(35 38 47 / 8%), 0 4px 12px rgb(35 38 47 / 6%);
+  --shadow-lg: 0 2px 6px rgb(35 38 47 / 10%), 0 12px 32px rgb(35 38 47 / 10%);
+  /* The page never gets wider than this; it centres on large screens. */
+  --page: 72rem;
+  --header-height: 4rem;
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+html {
+  /* Anchor links and "skip to content" must not land under the sticky header. */
+  scroll-padding-top: calc(var(--header-height) + 1rem);
+}
+
+body {
+  background: var(--cream);
+  color: var(--ink);
+  font-family: var(--font-body), 'Lato', system-ui, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  line-height: 1.2;
+  font-family: var(--font-display), Georgia, serif;
+  font-weight: 700;
+}
+
+h1 {
+  font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.25rem);
+}
+h2 {
+  font-size: clamp(1.25rem, 1.05rem + 0.9vw, 1.625rem);
+}
+h3 {
+  font-size: 1.125rem;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--royal);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+  border-radius: var(--radius-sm);
+}
+
+/* ---- layout ---- */
+
+.page {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 1.5rem 1rem 4rem;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.spread {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Cards in a responsive grid: 1 column on a phone, filling out to 4 on a desktop. */
+.grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+}
+
+.grid-wide {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+}
+
+/* A main column with a sidebar that drops below it on narrow screens. */
+.with-aside {
+  display: grid;
+  gap: 1.5rem;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 60rem) {
+  .with-aside {
+    grid-template-columns: minmax(0, 1fr) 20rem;
+  }
+  .with-aside > .aside {
+    position: sticky;
+    top: calc(var(--header-height) + 1rem);
+  }
+}
+
+/* ---- surfaces ---- */
+
+.card {
+  background: var(--white);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  padding: 1rem;
+  box-shadow: var(--shadow);
+}
+
+.card-flat {
+  background: var(--white);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  padding: 0.875rem;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 0.875rem;
+}
+
+.tiny {
+  font-size: 0.8125rem;
+}
+
+.price {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+hr.rule {
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  margin: 0.875rem 0;
+}
+
+/* ---- controls ---- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  /* 48px: the same minimum touch target the apps use. */
+  min-height: 3rem;
+  padding: 0 1.125rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: var(--royal);
+  color: var(--white);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--royal-dark);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background: var(--white);
+  color: var(--royal);
+  border-color: var(--line);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--lavender);
+}
+
+.btn-danger {
+  background: var(--white);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+}
+
+.btn-small {
+  min-height: 2.25rem;
+  padding: 0 0.875rem;
+  font-size: 0.875rem;
+}
+
+.btn-block {
+  width: 100%;
+}
+
+label.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.field .help {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+input[type='text'],
+input[type='tel'],
+input[type='number'],
+input[type='date'],
+input[type='time'],
+input[type='search'],
+input[type='email'],
+select,
+textarea {
+  font: inherit;
+  color: var(--ink);
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.6875rem 0.75rem;
+  min-height: 3rem;
+  width: 100%;
+}
+
+textarea {
+  min-height: 6rem;
+  resize: vertical;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  background: #f6f4fb;
+  color: var(--muted);
+}
+
+/* Chips: choices, filters, time slots. A real radio/checkbox sits under each one. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.5rem;
+  padding: 0 0.875rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9375rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.chip:hover:not(:disabled) {
+  background: var(--lavender);
+}
+
+.chip[aria-pressed='true'],
+.chip.selected {
+  background: var(--lilac);
+  border-color: var(--royal);
+  font-weight: 700;
+}
+
+.chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+/* ---- status ---- */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.625rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.badge-success {
+  background: var(--mint-light);
+  color: var(--success-ink);
+}
+
+.badge-waiting {
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+}
+
+.badge-danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.badge-neutral {
+  background: var(--lavender);
+  color: var(--ink);
+}
+
+.notice {
+  border-radius: var(--radius);
+  padding: 0.75rem 0.875rem;
+  font-size: 0.9375rem;
+}
+
+.notice-error {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+
+.notice-warning {
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+  border: 1px solid var(--peach);
+}
+
+.notice-info {
+  background: var(--lavender);
+  color: var(--ink);
+}
+
+/* ---- header and footer ---- */
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--royal);
+  color: var(--white);
+  height: var(--header-height);
+}
+
+.site-header a {
+  color: var(--white);
+}
+
+.site-header-inner {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0 1rem;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.wordmark {
+  font-family: var(--font-display), Georgia, serif;
+  font-size: 1.375rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* The bar scrolls inside itself whenever its links want more room than it has — at any width, not
+   below a chosen one. It used to scroll only under 60rem, and then the dashboard grew two more
+   links and pushed every page at 1024px sideways. `min-width: 0` is what lets a flex child shrink
+   below its content at all; with it, a nav that fits is untouched and one that does not scrolls. */
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+  min-width: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.site-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.site-header .wordmark {
+  flex: none;
+}
+
+.site-nav a,
+.site-nav button {
+  white-space: nowrap;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.5rem;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: transparent;
+  color: var(--white);
+  font: inherit;
+  font-size: 0.9375rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.site-nav a:hover,
+.site-nav button:hover {
+  background: rgb(255 255 255 / 15%);
+}
+
+/* On a phone the labels go; the icons and the cart count stay. The two word-only buttons — log out
+   and the language — leave the bar entirely, because both are on the account page and keeping them
+   here pushed search and the cart off the side of a 360px screen. */
+@media (max-width: 40rem) {
+  .site-nav .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .site-nav .nav-extra {
+    display: none;
+  }
+}
+
+/* The vendor dashboard. Indigo rather than royal blue, the same swap the Partner app makes, so a
+   vendor can tell at a glance which side of EventSeva they are on. */
+.partner-header {
+  background: var(--indigo);
+}
+
+.partner-nav a[aria-current='page'] {
+  background: rgb(255 255 255 / 22%);
+  font-weight: 700;
+}
+
+/* The scrolling itself is in the `.site-nav` rules above, which both headers share. The dashboard's
+   links are all words and there are more of them, so when the row has to scroll the first thing a
+   vendor sees is "Dashboard", not the end of it. */
+.partner-nav {
+  justify-content: flex-start;
+}
+
+.site-footer {
+  background: var(--white);
+  border-top: 1px solid var(--line-soft);
+  padding: 2rem 1rem;
+  margin-top: 3rem;
+}
+
+.site-footer-inner {
+  max-width: var(--page);
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
+  justify-content: space-between;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+}
+
+.skip-link:focus {
+  left: 1rem;
+  top: 0.5rem;
+  z-index: 30;
+  background: var(--white);
+  color: var(--royal);
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--radius-sm);
+  font-weight: 700;
+}
+
+/* ---- pictures ---- */
+
+.thumb {
+  background: var(--lavender);
+  border-radius: var(--radius);
+  object-fit: cover;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+}
+
+.thumb-wide {
+  aspect-ratio: 16 / 9;
+}
+
+.avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: var(--lavender);
+  object-fit: cover;
+  flex: none;
+}
+
+/* ---- tables that must not push the page sideways ---- */
+
+.table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+table.data th,
+table.data td {
+  text-align: left;
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--line-soft);
+  white-space: nowrap;
+}
+
+table.data th {
+  font-size: 0.8125rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+table.data td.wrap {
+  white-space: normal;
+  min-width: 12rem;
+}
+
+table.data td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- loading ---- */
+
+.skeleton {
+  background: linear-gradient(90deg, var(--lavender) 25%, #f2ecfd 37%, var(--lavender) 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.2s ease-in-out infinite;
+  border-radius: var(--radius);
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
