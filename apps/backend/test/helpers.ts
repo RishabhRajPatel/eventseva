@@ -62,6 +62,37 @@ export interface TestApp {
   adminLogin: (role?: string, email?: string, stepUp?: boolean) => Promise<string>;
 }
 
+/**
+ * Empties the tables between tests.
+ *
+ * `TRUNCATE … CASCADE` takes ACCESS EXCLUSIVE on every table it reaches, one after another. A
+ * request from the test before this one that has not quite finished — a notification being written
+ * after its response was sent, say — holds row locks in the other order, and the two deadlock:
+ * Postgres kills one of them, `reset` throws, and every test after it sees a database that was
+ * never emptied (`VENDOR_EXISTS`, `OTP_TOO_SOON`, a stale session). One lost race used to fail
+ * twenty suites, which is what made the occasional CI failure look so unlike its cause.
+ *
+ * So: wait a bounded time for the locks rather than forever, and try again if the wait or a
+ * deadlock loses. The straggler finishes in milliseconds, and the second attempt gets the lock.
+ */
+async function truncateAll(db: Db): Promise<void> {
+  const TABLES = 'otp_requests, sessions, users, admin_users, webhook_events';
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await db.tx(async (client) => {
+        await client.query(`SET LOCAL lock_timeout = '4s'`);
+        await client.query(`TRUNCATE ${TABLES} CASCADE`);
+      });
+      return;
+    } catch (err) {
+      // 40P01 deadlock, 55P03 lock_timeout: both mean "someone else is still holding it".
+      const code = (err as { code?: string }).code;
+      if (attempt >= 3 || (code !== '40P01' && code !== '55P03')) throw err;
+      await new Promise((r) => setTimeout(r, 100 * (attempt + 1)));
+    }
+  }
+}
+
 export async function createTestApp(): Promise<TestApp> {
   const sms = new FakeOtpSender();
   const cloudinary = new FakeCloudinary(loadConfig());
@@ -90,7 +121,7 @@ export async function createTestApp(): Promise<TestApp> {
     http,
     reset: async () => {
       sms.sent.length = 0;
-      await db.query('TRUNCATE otp_requests, sessions, users, admin_users, webhook_events CASCADE');
+      await truncateAll(db);
       for (const c of itemCategories) {
         await db.query(
           `INSERT INTO item_categories (key, name_en, name_hi, examples_en, examples_hi, sort_order) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
