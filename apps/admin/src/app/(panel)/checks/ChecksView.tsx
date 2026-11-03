@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
-import { formatDateTime, formatDay, isSafeExternalUrl, todayIst } from '@eventseva/app-shared';
+import { formatDateTime, formatDay, todayIst } from '@eventseva/app-shared';
+import { documentUrl } from '@/lib/documents';
 import { ActionDialog } from '@/components/dialogs';
 import { useShell } from '@/components/ShellContext';
 import { EmptyState, PageHead, QueryView, RefreshingHint, TabLinks } from '@/components/ui';
@@ -103,8 +104,9 @@ function ResourceCard({ resource: r, decide, onDecide }: { resource: PendingReso
     }
   }
   function open(d: ResourceDocument) {
-    // Only a signed Cloudinary link is ever opened, whatever the API returned.
-    if (isSafeExternalUrl(d.viewUrl)) window.open(d.viewUrl, '_blank', 'noopener,noreferrer');
+    // Only a signed link is ever opened: Cloudinary's, or a path on our own API in development.
+    const url = documentUrl(d.viewUrl);
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
     else toast.error('This file has no view link. Ask the vendor to upload it again.');
   }
 
@@ -210,8 +212,8 @@ function Licences() {
                       <td>{l.name ?? '—'}</td>
                       <td className="mono">{l.number}</td>
                       <td>
-                        {isSafeExternalUrl(l.photoUrl) ? (
-                          <a href={l.photoUrl!} target="_blank" rel="noopener noreferrer">
+                        {documentUrl(l.photoUrl) ? (
+                          <a href={documentUrl(l.photoUrl)!} target="_blank" rel="noopener noreferrer">
                             Open photo
                           </a>
                         ) : (

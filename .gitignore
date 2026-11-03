@@ -16,3 +16,8 @@ expo-env.d.ts
 .next/
 next-env.d.ts
 *.tsbuildinfo
+
+# Files uploaded while developing (MEDIA_STORAGE=local). Real uploads go to Cloudinary.
+media-uploads/
+# The same, for a QA stack run with its own MEDIA_DIR.
+qa-media/

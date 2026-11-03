@@ -11,7 +11,7 @@ import { DOC_LABELS, docNumber, humanize, isLinkStale, MEDIA_STATUS } from '@/li
 import { can } from '@/lib/roles';
 import { REASON_LIMITS } from '@/lib/validate';
 import styles from './vendor.module.css';
-import { isSafeExternalUrl } from '@eventseva/app-shared';
+import { documentUrl } from '@/lib/documents';
 
 const DOC_REJECT_PRESETS = [
   'Photo is blurry or cut off',
@@ -40,8 +40,9 @@ export function VendorDocuments({
 
   async function view(doc: VendorDocument) {
     // Only a signed Cloudinary link is ever opened, whatever the API returned.
-    if (receivedAt !== undefined && !isLinkStale(receivedAt) && isSafeExternalUrl(doc.viewUrl)) {
-      window.open(doc.viewUrl, '_blank', 'noopener,noreferrer');
+    const ready = receivedAt !== undefined && !isLinkStale(receivedAt) ? documentUrl(doc.viewUrl) : null;
+    if (ready) {
+      window.open(ready, '_blank', 'noopener,noreferrer');
       return;
     }
     // The link may have expired: open the tab now (popup blockers allow it only during the
@@ -49,8 +50,8 @@ export function VendorDocuments({
     const tab = window.open('about:blank', '_blank');
     try {
       const fresh = await api.get<AdminVendor>(`/v1/admin/vendors/${vendor.id}`);
-      const url = fresh.documents?.find((d) => d.id === doc.id)?.viewUrl;
-      if (!isSafeExternalUrl(url)) throw new Error('No link');
+      const url = documentUrl(fresh.documents?.find((d) => d.id === doc.id)?.viewUrl);
+      if (!url) throw new Error('No link');
       if (tab) {
         tab.opener = null;
         tab.location.href = url;

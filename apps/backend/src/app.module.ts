@@ -35,6 +35,8 @@ import { AdminOpsController } from './admin/admin-ops.controller';
 import { AdminCategoriesController } from './admin/categories.controller';
 import { MediaController } from './media/media.controller';
 import { CloudinaryService } from './media/cloudinary.service';
+import { LocalMediaService } from './media/local-media.service';
+import { LocalUploadsController } from './media/local-uploads.controller';
 import { ConsolePushSender, FcmPushSender, PUSH_SENDER } from './push/push-sender';
 import { PushService } from './push/push.service';
 import { CouponsService } from './coupons/coupons.service';
@@ -113,6 +115,7 @@ class ConfigModule {}
     AdminFeaturedController,
     AdminExtrasController,
     MediaController,
+    LocalUploadsController,
     EngineController,
     PartnerAnswerFilesController,
     PartnerEngineCatalogController,
@@ -168,7 +171,14 @@ class ConfigModule {}
     FulfilmentService,
     RefundsService,
     PaymentEventsService,
-    CloudinaryService,
+    // While developing, uploads are written to this server's disk; everything that injects
+    // CloudinaryService gets the local one instead, with the same surface.
+    {
+      provide: CloudinaryService,
+      inject: [CONFIG],
+      useFactory: (config: AppConfig) => (config.mediaStorage === 'local' ? new LocalMediaService(config) : new CloudinaryService(config)),
+    },
+    { provide: LocalMediaService, inject: [CloudinaryService], useFactory: (c: CloudinaryService) => c as LocalMediaService },
     PushService,
     CouponsService,
     FeaturedService,

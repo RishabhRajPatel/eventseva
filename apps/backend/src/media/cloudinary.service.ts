@@ -42,7 +42,7 @@ export class CloudinaryService {
 
   constructor(@Inject(CONFIG) private readonly config: AppConfig) {}
 
-  private get creds() {
+  protected get creds() {
     if (!this.config.cloudinary) {
       throw new AppError('UPLOAD_NOT_CONFIGURED', 'Uploads are not set up yet.', HttpStatus.SERVICE_UNAVAILABLE);
     }
@@ -83,7 +83,8 @@ export class CloudinaryService {
     return this.signInto(this.licenceFolder(userId), 'document');
   }
 
-  private signInto(folder: string, kind: UploadKind) {
+  /** Overridden by LocalMediaService, which points uploads at this API instead of Cloudinary. */
+  protected signInto(folder: string, kind: UploadKind) {
     const { apiKey, apiSecret, cloudName } = this.creds;
     const rule = UPLOAD_RULES[kind];
     const params: Params = {
