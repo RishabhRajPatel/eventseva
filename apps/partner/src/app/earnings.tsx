@@ -89,7 +89,7 @@ function EarningsSummary({ e }: { e: Earnings }) {
         <Txt size="sm" color={c.white}>
           {t('earnings.monthEarnings')}
         </Txt>
-        <Txt variant="bold" size="display" color={c.white} testID="earnings-total" style={{ fontSize: 32, lineHeight: 40 }}>
+        <Txt variant="bold" size="hero" color={c.white} testID="earnings-total" style={{ lineHeight: 40 }}>
           {rupees(e.payoutPaise)}
         </Txt>
         <Txt size="sm" color={c.white}>

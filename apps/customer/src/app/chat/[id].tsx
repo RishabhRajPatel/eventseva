@@ -15,7 +15,7 @@ import { haptic } from '../../lib/haptics';
 import { keys } from '../../lib/queryClient';
 import { clockTime } from '../../lib/time';
 import { bookingEventText } from '../../lib/bookingEvents';
-import { c, radius, space } from '../../lib/theme';
+import { c, radius, space, text } from '../../lib/theme';
 import { useLanguage } from '../../hooks/useLanguage';
 import { AppText } from '../../components/AppText';
 import { IconButton } from '../../components/Button';
@@ -376,7 +376,7 @@ const styles = StyleSheet.create({
     borderTopColor: c.lavender,
   },
   inputBox: { flex: 1, minHeight: 48, maxHeight: 120, borderRadius: 24, backgroundColor: c.cream, paddingHorizontal: space.lg, justifyContent: 'center' },
-  input: { fontSize: 16, color: c.text, paddingVertical: 12 },
+  input: { fontSize: text.input, color: c.text, paddingVertical: 12 },
   send: { width: 48, height: 48, borderRadius: 24, backgroundColor: c.royal, alignItems: 'center', justifyContent: 'center' },
   sendOff: { opacity: 0.45 },
   eventWrap: { alignItems: 'center', gap: 2, marginVertical: space.sm },

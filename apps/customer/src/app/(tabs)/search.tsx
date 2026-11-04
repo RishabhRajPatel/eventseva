@@ -10,7 +10,7 @@ import { rupees, todayIst, type VendorCard as Vendor } from '@eventseva/app-shar
 import { api } from '../../lib/api';
 import { keys } from '../../lib/queryClient';
 import { applyFilters, BUDGETS, matchCategory, type SortOrder } from '../../lib/search';
-import { c, radius, space } from '../../lib/theme';
+import { c, radius, space, text } from '../../lib/theme';
 import { useCategories } from '../../hooks/useCatalog';
 import { useLayout } from '../../hooks/useLayout';
 import { useLanguage } from '../../hooks/useLanguage';
@@ -225,7 +225,7 @@ const styles = StyleSheet.create({
   top: { backgroundColor: c.white, borderBottomWidth: 1, borderBottomColor: c.lavender, paddingTop: space.xxl, paddingBottom: space.md, gap: space.md },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   inputBox: { flex: 1, minHeight: 48, borderRadius: radius.md, borderWidth: 1.5, borderColor: c.outline, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.md },
-  input: { flex: 1, minHeight: 48, fontSize: 16, color: c.text },
+  input: { flex: 1, minHeight: 48, fontSize: text.input, color: c.text },
   chips: { gap: space.sm },
   results: { paddingTop: space.lg },
   titleRow: { flexDirection: 'row', alignItems: 'baseline', gap: space.md, paddingBottom: space.md },

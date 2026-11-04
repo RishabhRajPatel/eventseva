@@ -34,7 +34,7 @@
 
 .wordmark {
   font-family: var(--font-display), 'Playfair Display', Georgia, serif;
-  font-size: 1.5rem;
+  font-size: var(--text-xxl);
   font-weight: 700;
   padding: 0 0.75rem 1.25rem;
   color: var(--white);
@@ -50,7 +50,7 @@
 
 .wordmark span {
   font-family: var(--font-body), 'Lato', sans-serif;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   color: var(--lilac);
   letter-spacing: 0.06em;
@@ -65,12 +65,12 @@
   border-radius: var(--radius);
   color: var(--white);
   text-decoration: none;
-  font-size: 0.9375rem;
+  font-size: var(--text-md);
   font-weight: 400;
 }
 
 .link:hover {
-  background: #343846;
+  background: var(--ink-hover);
   color: var(--white);
 }
 
@@ -85,7 +85,7 @@
   color: var(--ink);
   border-radius: 999px;
   padding: 0.125rem 0.5rem;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   min-width: 1.5rem;
   text-align: center;
@@ -106,7 +106,7 @@
   background: var(--danger-bg);
   color: var(--danger);
   border: 1.5px solid var(--danger);
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   text-decoration: none;
   white-space: nowrap;
 }
@@ -126,7 +126,7 @@
   background: var(--warning-bg);
   color: var(--warning-ink);
   border-bottom: 2px solid var(--warning-ink);
-  font-size: 0.875rem;
+  font-size: var(--text-label);
   position: sticky;
   top: 3.75rem;
   z-index: 9;
@@ -136,8 +136,8 @@
   margin-top: auto;
   padding: 1rem 0.75rem 0;
   border-top: 1px solid var(--muted);
-  font-size: 0.8125rem;
-  color: #c9cbd3;
+  font-size: var(--text-sm);
+  color: var(--on-dark);
 }
 
 .main {

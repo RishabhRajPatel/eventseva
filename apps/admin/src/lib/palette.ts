@@ -14,7 +14,7 @@ export const PALETTE = {
   white: '#ffffff',
   muted: '#4a4e5c',
   /** Borders of inputs, unselected chips and cards that must be seen (3:1 on white and cream). */
-  line: '#8a7bb8',
+  line: '#8a78cf',
   danger: '#b42318',
   'danger-bg': '#fde8e7',
   /** Status text on mint (UX.md §1). */
@@ -24,6 +24,13 @@ export const PALETTE = {
   'warning-bg': '#fff6e8',
   'row-hover': '#f7f3ff',
   'row-selected': '#efe7ff',
+  /** Hovered primary and destructive buttons. Neither board nor UX.md names a hover colour, so
+      these lived as loose hexes — and the panel and the website had drifted apart. One value now. */
+  'royal-hover': '#1b2b80',
+  'danger-hover': '#8f1c13',
+  /** The dark sidebar: a lifted surface on ink, and the text on it. */
+  'ink-hover': '#343846',
+  'on-dark': '#c9cbd3',
 } as const;
 
 export type PaletteName = keyof typeof PALETTE;
@@ -50,6 +57,10 @@ export const CONTRAST_PAIRS: ColourPair[] = [
   { fg: 'white', bg: 'royal', use: 'primary buttons, current tab', min: AA_TEXT },
   { fg: 'white', bg: 'danger', use: 'destructive buttons, error toast', min: AA_TEXT },
   { fg: 'white', bg: 'ink', use: 'sidebar links, dark pills', min: AA_TEXT },
+  { fg: 'white', bg: 'royal-hover', use: 'a hovered primary button', min: AA_TEXT },
+  { fg: 'white', bg: 'danger-hover', use: 'a hovered destructive button', min: AA_TEXT },
+  { fg: 'white', bg: 'ink-hover', use: 'a hovered sidebar link', min: AA_TEXT },
+  { fg: 'on-dark', bg: 'ink', use: 'the sidebar footer', min: AA_TEXT },
   { fg: 'ink', bg: 'lilac', use: 'selected chips', min: AA_TEXT },
   { fg: 'ink', bg: 'mint', use: 'success toast', min: AA_TEXT },
   { fg: 'ink', bg: 'peach', use: 'sidebar count badge', min: AA_TEXT },

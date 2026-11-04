@@ -10,7 +10,7 @@ import { api, type RentalRequest } from '../../../lib/api';
 import { errorText } from '../../../lib/errors';
 import { keys } from '../../../lib/queryClient';
 import { addDaysTo, cartLines, istIso, lineProblem, maxQty, newIdempotencyKey, RENTAL_TIMES, rentalDays, stepQty, type Cart, type RentalItem } from '../../../lib/rental';
-import { c, radius, space } from '../../../lib/theme';
+import { c, radius, space, text } from '../../../lib/theme';
 import { useLanguage } from '../../../hooks/useLanguage';
 import { AppText } from '../../../components/AppText';
 import { Card, Divider, MoneyRow, Notice, Pill } from '../../../components/Bits';
@@ -326,6 +326,6 @@ const styles = StyleSheet.create({
   stepBtn: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: c.lavender, alignItems: 'center', justifyContent: 'center' },
   dim: { opacity: 0.4 },
   stepValue: { minWidth: 90, textAlign: 'center' },
-  qtyInput: { width: 64, height: 44, textAlign: 'center', borderWidth: 1, borderColor: c.lavender, borderRadius: radius.md, backgroundColor: c.white, color: c.text, fontSize: 16 },
+  qtyInput: { width: 64, height: 44, textAlign: 'center', borderWidth: 1, borderColor: c.lavender, borderRadius: radius.md, backgroundColor: c.white, color: c.text, fontSize: text.input },
   money: { padding: space.lg, gap: space.sm },
 });

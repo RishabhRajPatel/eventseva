@@ -28,7 +28,7 @@
   border: 1.5px solid var(--line);
   background: var(--white);
   text-align: left;
-  font-size: 0.875rem;
+  font-size: var(--text-label);
   cursor: pointer;
 }
 
@@ -52,7 +52,7 @@
 }
 
 .subject {
-  font-size: 0.9375rem;
+  font-size: var(--text-md);
   font-weight: 700;
 }
 

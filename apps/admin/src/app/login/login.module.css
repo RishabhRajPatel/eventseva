@@ -26,31 +26,31 @@
 
 .wordmark {
   font-family: var(--font-display), 'Playfair Display', Georgia, serif;
-  font-size: 1.75rem;
+  font-size: var(--text-display);
   font-weight: 700;
   color: var(--royal);
 }
 
 .title {
   font-family: var(--font-body), 'Lato', sans-serif;
-  font-size: 1.125rem;
+  font-size: var(--text-subhead);
   font-weight: 700;
 }
 
 .input {
   min-height: 3rem;
-  font-size: 1rem;
+  font-size: var(--text-base);
 }
 
 .totp {
   min-height: 3rem;
-  font-size: 1.125rem;
+  font-size: var(--text-subhead);
   letter-spacing: 0.3em;
 }
 
 .submit {
   min-height: 3.25rem;
-  font-size: 1rem;
+  font-size: var(--text-base);
   width: 100%;
 }
 
@@ -58,7 +58,7 @@
   display: flex;
   gap: 0.5rem;
   align-items: center;
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   line-height: 1.45;
   border-radius: var(--radius);
   background: var(--cream);

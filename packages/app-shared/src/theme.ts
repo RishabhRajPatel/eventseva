@@ -48,7 +48,23 @@ export const fonts = {
 /** dp (React Native density-independent pixels). 1rem on the boards = 16dp. */
 export const space = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, xxxl: 32 } as const;
 export const radius = { sm: 8, md: 12, lg: 16, xl: 24, pill: 999 } as const;
-/** Font sizes in sp (scale with the phone's font setting). */
-export const text = { xs: 12, sm: 13, md: 15, lg: 17, xl: 20, xxl: 24, display: 28 } as const;
+/**
+ * Font sizes in sp (scale with the phone's font setting). docs/UX.md §1: sizes come only from
+ * here, so `input` and `hero` are named rather than written into a screen — they were the two
+ * sizes the screens kept reaching past the scale for.
+ */
+export const text = {
+  xs: 12,
+  sm: 13,
+  md: 15,
+  lg: 17,
+  xl: 20,
+  xxl: 24,
+  display: 28,
+  /** Anything the user types into. Comfortably larger than body text. */
+  input: 16,
+  /** A number meant to be read at arm's length: the handover code, the earnings total. */
+  hero: 32,
+} as const;
 /** Minimum touch target (Android guideline). */
 export const TOUCH = 48;
