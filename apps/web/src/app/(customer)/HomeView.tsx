@@ -13,16 +13,17 @@ function Offers({ offers }: { offers: Offer[] }) {
   const { t } = useTranslation();
   if (!offers.length) return null;
   return (
-    <section className="stack" aria-labelledby="offers-heading">
-      <h2 id="offers-heading">{t('offers.title')}</h2>
-      <p className="small muted">{t('offers.useAtPayment')}</p>
-      <ul className="chips" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-        {offers.map((o) => (
-          <li key={o.code} className="chip" style={{ cursor: 'default' }}>
-            <strong>{o.code}</strong> · {o.summary}
-          </li>
-        ))}
-      </ul>
+    <section className="offer-card" aria-labelledby="offers-heading">
+      <div className="stack" style={{ gap: '0.625rem', alignItems: 'flex-start' }}>
+        <span className="offer-tag">{t('offers.title')}</span>
+        <h2 id="offers-heading">{offers[0].summary}</h2>
+        <p className="small">
+          <strong>{offers[0].code}</strong> · {t('offers.useAtPayment')}
+        </p>
+      </div>
+      <Link className="btn btn-ink" href="/search">
+        {t('offers.view')}
+      </Link>
     </section>
   );
 }
@@ -33,44 +34,55 @@ export function HomeView({ categories, featured, packages, offers }: { categorie
 
   return (
     <div className="page stack" style={{ gap: '2.5rem' }}>
-      <section className="stack" style={{ gap: '1rem' }}>
+      {/* The royal block the boards open with: where you are, who you are, and the search. */}
+      <section className="home-hero">
+        <span className="home-place">
+          <span aria-hidden="true">📍</span>
+          {t('web.hero.place')}
+        </span>
         <h1>{t('web.hero.title')}</h1>
-        <p className="muted" style={{ maxWidth: '44rem' }}>
-          {t('web.hero.subtitle')}
-        </p>
-        <div className="row">
-          <Link className="btn" href="/search">
-            {t('web.hero.cta')}
-          </Link>
-          <Link className="btn btn-secondary" href="/packages">
-            {t('web.hero.ctaPackages')}
-          </Link>
-        </div>
+        <Link className="home-search" href="/search">
+          <span aria-hidden="true">🔍</span>
+          <span className="grow muted">{t('home.searchPlaceholder')}</span>
+        </Link>
+      </section>
+
+      <section className="stack" aria-labelledby="categories-heading">
+        <h2 id="categories-heading">{t('home.services')}</h2>
+        {categories.length === 0 ? (
+          <p className="muted">{t('web.home.noCategories')}</p>
+        ) : (
+          <ul className="tiles">
+            {categories.map((c) => (
+              <li key={c.id}>
+                <Link className="tile" href={`/search?category=${encodeURIComponent(c.slug)}`}>
+                  <span className="tile-box">
+                    <CategoryIcon icon={c.icon} />
+                  </span>
+                  {c.name}
+                </Link>
+              </li>
+            ))}
+            <li>
+              <Link className="tile tile-more" href="/search">
+                <span className="tile-box" aria-hidden="true">
+                  ⋯
+                </span>
+                {t('home.more')}
+              </Link>
+            </li>
+          </ul>
+        )}
       </section>
 
       <Offers offers={offers} />
 
-      <section className="stack" aria-labelledby="categories-heading">
-        <h2 id="categories-heading">{t('web.home.categories')}</h2>
-        {categories.length === 0 ? (
-          <p className="muted">{t('web.home.noCategories')}</p>
-        ) : (
-          <div className="grid">
-            {categories.map((c) => (
-              <Link key={c.id} className="card row" href={`/search?category=${encodeURIComponent(c.slug)}`} style={{ textDecoration: 'none' }}>
-                <CategoryIcon icon={c.icon} />
-                <span className="grow">
-                  <strong>{c.name}</strong>
-                </span>
-              </Link>
-            ))}
-          </div>
-        )}
-      </section>
-
       {featured.length > 0 && (
         <section className="stack" aria-labelledby="featured-heading">
-          <h2 id="featured-heading">{t('web.home.featured')}</h2>
+          <div className="section-head">
+            <h2 id="featured-heading">{t('home.topVendors')}</h2>
+            <Link href="/search">{t('home.seeAll')}</Link>
+          </div>
           <div className="grid">
             {featured.map((v, i) => (
               <VendorCard key={v.id} vendor={v} priority={i < 4} />

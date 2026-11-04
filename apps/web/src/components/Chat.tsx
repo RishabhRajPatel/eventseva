@@ -162,7 +162,7 @@ export function ChatThread({ side, conversationId, title }: { side: ChatSide; co
               </p>
             ) : (
               <div key={m.id} className="stack" style={{ gap: '0.125rem', alignItems: m.mine ? 'flex-end' : 'flex-start' }}>
-                <span className="chip" aria-pressed={m.mine || undefined} style={{ whiteSpace: 'pre-wrap', textAlign: 'start' }}>
+                <span className={`bubble${m.mine ? ' bubble-mine' : ''}`} style={{ whiteSpace: 'pre-wrap', textAlign: 'start' }}>
                   {m.body}
                 </span>
                 <span className="tiny muted">

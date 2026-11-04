@@ -4,7 +4,8 @@
 
 :root {
   --royal: #263baa;
-  --royal-dark: #1b2b80;
+  /* Hovered primary button. Same value as the panel (docs/UX.md names no hover colour). */
+  --royal-hover: #1b2b80;
   /* The Partner app's dark surface; the vendor dashboard uses it for the same reason. */
   --indigo: #312e81;
   --ink: #23262f;
@@ -16,9 +17,12 @@
   --mint-light: #ddfbef;
   --white: #ffffff;
   --muted: #4a4e5c;
-  /* Borders that must be seen (inputs, unselected chips): 3:1 on white and cream (WCAG 1.4.11). */
-  --line: #8a7bb8;
+  /* Borders that must be seen (inputs, unselected chips): 3:1 on white and cream (WCAG 1.4.11).
+     The exact value is set by docs/UX.md §2 — 3.7:1 on white. */
+  --line: #8a78cf;
   --line-soft: #e4dcf5;
+  /* A field that is switched off, and the shimmer while a list loads. */
+  --surface-muted: #f6f4fb;
   --danger: #b42318;
   --danger-bg: #fde8e7;
   --success-ink: #0b5c36;
@@ -28,6 +32,8 @@
   --radius-sm: 0.625rem;
   --radius: 0.75rem;
   --radius-lg: 1rem;
+  /* The offer card on the boards: 1.125rem on a phone, 1.25rem on a tablet. */
+  --radius-xl: 1.25rem;
   --radius-pill: 999px;
   --focus: 0 0 0 3px var(--white), 0 0 0 5px var(--royal);
   --shadow: 0 1px 2px rgb(35 38 47 / 8%), 0 4px 12px rgb(35 38 47 / 6%);
@@ -35,6 +41,23 @@
   /* The page never gets wider than this; it centres on large screens. */
   --page: 72rem;
   --header-height: 4rem;
+
+  /* Type scale. docs/UX.md §1 says sizes come only from the scale, never one-off — the apps read
+     them from `text` in packages/app-shared/src/theme.ts and these are the same steps. Three are
+     browser-only: a phone's scale jumps 13 -> 15, which is too coarse for a dense page, so 14, 18
+     and 22 exist here and are named so they cannot be mistaken for an app step. */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-label: 0.875rem;
+  --text-md: 0.9375rem;
+  --text-base: 1rem;
+  --text-subhead: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-lead: 1.375rem;
+  --text-xxl: 1.5rem;
+  --text-display: 1.75rem;
+  --text-hero: 2rem;
+
   color-scheme: light;
 }
 
@@ -59,7 +82,7 @@ body {
   background: var(--cream);
   color: var(--ink);
   font-family: var(--font-body), 'Lato', system-ui, sans-serif;
-  font-size: 1rem;
+  font-size: var(--text-base);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
@@ -81,7 +104,7 @@ h2 {
   font-size: clamp(1.25rem, 1.05rem + 0.9vw, 1.625rem);
 }
 h3 {
-  font-size: 1.125rem;
+  font-size: var(--text-subhead);
 }
 
 p {
@@ -192,11 +215,11 @@ img {
 }
 
 .small {
-  font-size: 0.875rem;
+  font-size: var(--text-label);
 }
 
 .tiny {
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
 }
 
 .price {
@@ -220,7 +243,10 @@ hr.rule {
   /* 48px: the same minimum touch target the apps use. */
   min-height: 3rem;
   padding: 0 1.125rem;
-  border-radius: var(--radius-pill);
+  /* 0.75rem, not a pill: design/Main.dc.html draws buttons as rounded rectangles and the apps use
+     the same (radius.md = 12dp). A pill here made the website the odd one out. Chips and status
+     pills stay round — those are pills on the boards too. */
+  border-radius: var(--radius);
   border: 1px solid transparent;
   background: var(--royal);
   color: var(--white);
@@ -232,7 +258,7 @@ hr.rule {
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--royal-dark);
+  background: var(--royal-hover);
 }
 
 .btn:disabled {
@@ -263,7 +289,7 @@ hr.rule {
 .btn-small {
   min-height: 2.25rem;
   padding: 0 0.875rem;
-  font-size: 0.875rem;
+  font-size: var(--text-label);
 }
 
 .btn-block {
@@ -274,14 +300,14 @@ label.field {
   display: flex;
   flex-direction: column;
   gap: 0.375rem;
-  font-size: 0.9375rem;
+  font-size: var(--text-md);
   font-weight: 700;
 }
 
 .field .help {
   font-weight: 400;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-label);
 }
 
 input[type='text'],
@@ -311,7 +337,7 @@ textarea {
 input:disabled,
 select:disabled,
 textarea:disabled {
-  background: #f6f4fb;
+  background: var(--surface-muted);
   color: var(--muted);
 }
 
@@ -329,11 +355,12 @@ textarea:disabled {
   min-height: 2.5rem;
   padding: 0 0.875rem;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--line);
+  /* 1.5px: docs/UX.md §2. Lavender is too faint for the edge of a control. */
+  border: 1.5px solid var(--line);
   background: var(--white);
   color: var(--ink);
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: var(--text-md);
   cursor: pointer;
   text-decoration: none;
 }
@@ -342,17 +369,48 @@ textarea:disabled {
   background: var(--lavender);
 }
 
+/* docs/UX.md §2: lilac fill, a 2dp royal border and a ✓. The tick is not decoration — selection
+   must never be carried by colour alone, which is what a colour-blind user is left with otherwise.
+   The apps already draw it (Form.tsx, ItemOption.tsx); the website did not. */
 .chip[aria-pressed='true'],
 .chip.selected {
   background: var(--lilac);
   border-color: var(--royal);
+  border-width: 2px;
   font-weight: 700;
+}
+.chip[aria-pressed='true']::before,
+.chip.selected::before {
+  content: '✓';
+  font-weight: 700;
+  /* Out of the text flow so the label does not shift when it appears. */
+  margin-inline-end: 0.125rem;
 }
 
 .chip:disabled {
-  opacity: 0.45;
+  /* 40%, as docs/UX.md §2 sets it. */
+  opacity: 0.4;
   cursor: not-allowed;
   text-decoration: line-through;
+}
+
+/* A chat message. It borrows the chip's shape but is not a control: it was written as a `.chip`
+   with `aria-pressed`, which is invalid on a span and, once selected chips grew a ✓, would have
+   put a tick on every message the user sent. */
+.bubble {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  padding: 0.375rem 0.875rem;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--line);
+  background: var(--white);
+  color: var(--ink);
+  font-size: var(--text-md);
+}
+.bubble-mine {
+  background: var(--lilac);
+  border-color: var(--royal);
 }
 
 /* ---- status ---- */
@@ -363,18 +421,20 @@ textarea:disabled {
   gap: 0.25rem;
   padding: 0.125rem 0.625rem;
   border-radius: var(--radius-pill);
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   font-weight: 700;
   white-space: nowrap;
 }
 
+/* Fills are the ones docs/UX.md §1 names — mint and peach themselves, not their tints — so a
+   status reads the same here as on a phone. The ink colours were already right. */
 .badge-success {
-  background: var(--mint-light);
+  background: var(--mint);
   color: var(--success-ink);
 }
 
 .badge-waiting {
-  background: var(--warning-bg);
+  background: var(--peach);
   color: var(--warning-ink);
 }
 
@@ -391,7 +451,7 @@ textarea:disabled {
 .notice {
   border-radius: var(--radius);
   padding: 0.75rem 0.875rem;
-  font-size: 0.9375rem;
+  font-size: var(--text-md);
 }
 
 .notice-error {
@@ -438,7 +498,7 @@ textarea:disabled {
 
 .wordmark {
   font-family: var(--font-display), Georgia, serif;
-  font-size: 1.375rem;
+  font-size: var(--text-lead);
   font-weight: 700;
   text-decoration: none;
   white-space: nowrap;
@@ -481,7 +541,7 @@ textarea:disabled {
   background: transparent;
   color: var(--white);
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: var(--text-md);
   text-decoration: none;
   cursor: pointer;
 }
@@ -541,7 +601,7 @@ textarea:disabled {
   flex-wrap: wrap;
   gap: 1rem 2rem;
   justify-content: space-between;
-  font-size: 0.875rem;
+  font-size: var(--text-label);
   color: var(--muted);
 }
 
@@ -594,7 +654,7 @@ textarea:disabled {
 table.data {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.9375rem;
+  font-size: var(--text-md);
 }
 
 table.data th,
@@ -606,7 +666,7 @@ table.data td {
 }
 
 table.data th {
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   text-transform: uppercase;
   letter-spacing: 0.03em;
   color: var(--muted);
@@ -625,7 +685,7 @@ table.data td.num {
 /* ---- loading ---- */
 
 .skeleton {
-  background: linear-gradient(90deg, var(--lavender) 25%, #f2ecfd 37%, var(--lavender) 63%);
+  background: linear-gradient(90deg, var(--lavender) 25%, var(--surface-muted) 37%, var(--lavender) 63%);
   background-size: 400% 100%;
   animation: shimmer 1.2s ease-in-out infinite;
   border-radius: var(--radius);
@@ -658,4 +718,214 @@ table.data td.num {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* ---- uploads (docs/UX.md §6): one line per file, its own progress and its own cancel ---- */
+
+.uploads {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.upload-row {
+  background: var(--white);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.upload-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+/* A long file name must not push the status badge off a narrow screen. */
+.upload-name {
+  font-size: var(--text-label);
+  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-bar {
+  width: 100%;
+  height: 0.5rem;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--lavender);
+  overflow: hidden;
+}
+.upload-bar::-webkit-progress-bar {
+  background: var(--lavender);
+  border-radius: var(--radius-pill);
+}
+.upload-bar::-webkit-progress-value {
+  background: var(--royal);
+  border-radius: var(--radius-pill);
+}
+.upload-bar::-moz-progress-bar {
+  background: var(--royal);
+  border-radius: var(--radius-pill);
+}
+
+.upload-why {
+  color: var(--danger);
+}
+
+.upload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+
+/* ---- the home page, in the boards' language -------------------------------------------------
+   design/Home.dc.html is a 390 px phone and design/TabletHome.dc.html is 1194 px wide. The two
+   keep the same colours, the same radii and the same type hierarchy and only change how much sits
+   in a row — which is what this reads from them. The layout is the browser's own: the site keeps
+   its top navigation rather than growing the phone's bottom bar or the tablet's left rail.      */
+
+/* The royal block the phone board opens with: location, greeting, and the search inside it. */
+.home-hero {
+  background: var(--royal);
+  color: var(--white);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  padding: 1.75rem 1.25rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.home-hero h1 {
+  color: var(--white);
+  font-size: clamp(1.5rem, 1.2rem + 1.4vw, 2rem);
+}
+.home-place {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: var(--text-sm);
+}
+/* White, like the board's, and tall enough to be the page's main action. */
+.home-search {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 3rem;
+  padding: 0 0.875rem;
+  border-radius: var(--radius);
+  background: var(--white);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: var(--text-md);
+}
+
+/* Category tiles: a lavender square with the icon, the name under it. Four across on a phone,
+   eight on a wide screen, exactly as the two boards draw them. */
+.tiles {
+  display: grid;
+  /* Four across on a phone and eight on a wide screen is what the two boards show, but as a fill
+     rather than a fixed count: the row simply takes as many as will sit comfortably. */
+  grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
+  gap: 0.75rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  text-align: center;
+  text-decoration: none;
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+/* The glyph scales with its tile rather than sitting at one size. */
+.tile-box > * {
+  font-size: clamp(1.25rem, 0.6rem + 2.2vw, 1.875rem);
+  line-height: 1;
+}
+/* The boards draw this 3.75rem square on a phone and a little larger on a tablet. Here it is the
+   column's own width with a square ratio, so it grows and shrinks with the screen instead of
+   being pinned to either number. */
+.tile-box {
+  width: 100%;
+  aspect-ratio: 1;
+  max-inline-size: 5.5rem;
+  border-radius: var(--radius-lg);
+  background: var(--lavender);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* "More" is the one tile drawn hollow. */
+.tile-more .tile-box {
+  background: var(--white);
+  border: 1px solid var(--lilac);
+}
+.tile:hover .tile-box {
+  background: var(--lilac);
+}
+
+/* The offer banner: lilac, a peach tag, a display-face line and an ink button. */
+.offer-card {
+  background: var(--lilac);
+  border-radius: var(--radius-xl);
+  padding: 1.125rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  align-items: flex-start;
+}
+@media (min-width: 48rem) {
+  .offer-card {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem;
+    padding: 1.5rem;
+  }
+}
+.offer-tag {
+  align-self: flex-start;
+  padding: 0.25rem 0.625rem;
+  border-radius: var(--radius-pill);
+  background: var(--peach);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+.offer-card h2 {
+  font-size: clamp(1.375rem, 1.2rem + 0.8vw, 1.5rem);
+}
+/* Ink, not royal: on lilac the dark button is the one that reads (the boards' own pairing). */
+.btn-ink {
+  background: var(--ink);
+  color: var(--white);
+  border-color: var(--ink);
+}
+.btn-ink:hover:not(:disabled) {
+  background: var(--royal);
+  border-color: var(--royal);
+}
+
+/* "Top vendors" with its "See all" on the same line. */
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
 }
