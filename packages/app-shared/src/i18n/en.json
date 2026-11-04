@@ -1159,7 +1159,8 @@
       "title": "Everything your event needs, booked in one place",
       "subtitle": "Halls, DJs, cooks, photographers and more in Prayagraj — real prices, real dates.",
       "cta": "Find vendors",
-      "ctaPackages": "See packages"
+      "ctaPackages": "See packages",
+      "place": "Prayagraj"
     },
     "home": {
       "categories": "What are you looking for?",
@@ -1270,6 +1271,17 @@
         "route": "Add where the car should pick up and drop off.",
         "answers": "Answer the questions above to see the price."
       }
+    },
+    "upload": {
+      "title": "Uploading",
+      "waiting": "Waiting",
+      "percent": "Uploading {{n}}%",
+      "done": "Attached",
+      "failed": "Failed",
+      "cancelled": "Cancelled",
+      "cancel": "Cancel upload",
+      "retry": "Try again",
+      "remove": "Remove"
     }
   }
 }

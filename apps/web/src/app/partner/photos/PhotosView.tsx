@@ -14,6 +14,8 @@ import { errorMessage } from '@/lib/api';
 import { partnerApi } from '@/lib/partner-api';
 import { UploadError, uploadForVendor } from '@/lib/upload';
 import { usePartner } from '@/lib/use-partner';
+import { useUploads } from '@/lib/use-uploads';
+import { UploadQueue } from '@/components/UploadQueue';
 
 const TONE: Record<string, string> = { approved: 'badge-success', pending: 'badge-waiting', rejected: 'badge-danger' };
 
@@ -31,31 +33,22 @@ export function PhotosView() {
   const photos = (data?.items ?? []).filter((m) => m.type === 'photo');
   const full = !!data && photos.length >= data.limits.photos;
 
-  async function add(files: FileList | null) {
-    if (!files?.length) return;
-    setBusy(true);
-    setProblem(null);
-    try {
-      for (const file of Array.from(files)) {
-        const up = await uploadForVendor(file, 'photo');
-        await partnerApi.post('/v1/partner/media', {
-          publicId: up.publicId,
-          version: up.version,
-          signature: up.signature,
-          type: 'photo',
-          width: up.width,
-          height: up.height,
-          bytes: up.bytes,
-          etag: up.etag,
-        });
-      }
-      reload();
-    } catch (e) {
-      setProblem(e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : 'upload.failed') : errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+  /** Each file uploads on its own, two at a time, and can be cancelled on its own (UX.md §6). */
+  const uploads = useUploads(async (file, opts) => {
+    const up = await uploadForVendor(file, 'photo', opts);
+    await partnerApi.post('/v1/partner/media', {
+      publicId: up.publicId,
+      version: up.version,
+      signature: up.signature,
+      type: 'photo',
+      width: up.width,
+      height: up.height,
+      bytes: up.bytes,
+      etag: up.etag,
+    });
+  }, reload);
+
+  const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : 'upload.failed') : errorMessage(e));
 
   async function act(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -77,14 +70,24 @@ export function PhotosView() {
 
       <label className="field" style={{ maxWidth: '26rem' }}>
         {t('photos.add')}
-        <input type="file" accept="image/*" multiple disabled={busy || full} onChange={(e) => void add(e.target.files)} />
+        <input
+          type="file"
+          accept="image/*"
+          multiple
+          disabled={busy || full}
+          onChange={(e) => {
+            uploads.add(e.target.files);
+            // Clearing it lets the same file be chosen again, and stops one choice queueing twice.
+            e.target.value = '';
+          }}
+        />
         <span className="help">
           {data ? t('photos.limits', { photos: photos.length, maxPhotos: data.limits.photos, videos: 0, maxVideos: data.limits.videos }) : ''}
           {full ? ` · ${t('photos.limitTitle')}` : ''}
         </span>
       </label>
 
-      {busy && <p className="muted small">{t('upload.preparing')}</p>}
+      <UploadQueue items={uploads.items} onCancel={uploads.cancel} onRetry={uploads.retry} onDismiss={uploads.dismiss} reason={reason} />
       {(problem ?? error) && (
         <p className="notice notice-error" role="alert">
           {problem ?? error}

@@ -12,6 +12,8 @@ import { useTranslation } from 'react-i18next';
 import { fieldLabel, formatClock, type FieldDef } from '@eventseva/app-shared';
 import type { Language } from '@eventseva/core';
 import { UploadError, uploadAnswerFile } from '@/lib/upload';
+import { useUploads } from '@/lib/use-uploads';
+import { UploadQueue } from '@/components/UploadQueue';
 
 /** 06:00 to 23:30 every half hour, India time — the same choice the app offers. */
 const HALF_HOURS = Array.from({ length: 36 }, (_, i) => `${String(6 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
@@ -37,31 +39,29 @@ interface Props {
 function FileAnswer({ label, help, value, onChange, message, id }: { label: string; help: string | null; value: unknown; onChange: (v: unknown) => void; message: string | null; id: string }) {
   const { t } = useTranslation();
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const attached = !!value && typeof value === 'object';
 
-  async function pick(file: File | undefined) {
-    if (!file) return;
+  function pick(file: File | undefined) {
     setProblem(null);
-    setBusy(true);
-    try {
-      onChange(await uploadAnswerFile(file));
-    } catch (e) {
-      setProblem(e instanceof UploadError && e.code === 'FILE_TOO_BIG' ? t('engineBook.photoTooBig') : t('engineBook.photoFailed'));
-    } finally {
-      setBusy(false);
-    }
+    if (file) uploads.add([file]);
   }
+
+  /** One attachment, but with the same progress and cancel every upload on the site has (UX.md §6). */
+  const uploads = useUploads(async (file, opts) => {
+    onChange(await uploadAnswerFile(file, opts));
+  });
+
+  const reason = (e: unknown) => (e instanceof UploadError && e.code === 'FILE_TOO_BIG' ? t('engineBook.photoTooBig') : t('engineBook.photoFailed'));
 
   return (
     <div className="stack" style={{ gap: '0.375rem' }}>
+      <UploadQueue items={uploads.items} onCancel={uploads.cancel} onRetry={uploads.retry} onDismiss={uploads.dismiss} reason={reason} prefix="web.upload" />
       <label className="field" htmlFor={id}>
         {label}
         {help && <span className="help">{help}</span>}
-        <input id={id} type="file" accept="image/*,application/pdf" disabled={busy} onChange={(e) => void pick(e.target.files?.[0])} />
+        <input id={id} type="file" accept="image/*,application/pdf" disabled={uploads.active} onChange={(e) => pick(e.target.files?.[0])} />
       </label>
-      {busy && <p className="small muted">{t('common.loading')}</p>}
-      {attached && !busy && (
+      {attached && !uploads.active && (
         <p className="small">
           {t('engineBook.photoAttached')}{' '}
           <button type="button" className="chip btn-small" onClick={() => onChange(undefined)}>

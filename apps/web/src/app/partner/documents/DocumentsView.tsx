@@ -12,6 +12,8 @@ import type { DocType, VendorDocument } from '@eventseva/app-shared';
 import { errorMessage } from '@/lib/api';
 import { partnerApi } from '@/lib/partner-api';
 import { UploadError, uploadForVendor } from '@/lib/upload';
+import { useUploads } from '@/lib/use-uploads';
+import { UploadQueue } from '@/components/UploadQueue';
 import { usePartner } from '@/lib/use-partner';
 
 const TYPES: { type: DocType; required: boolean }[] = [
@@ -26,7 +28,6 @@ const TONE: Record<string, string> = { approved: 'badge-success', pending: 'badg
 export function DocumentsView() {
   const { t } = useTranslation();
   const { data, error, loading, reload } = usePartner<{ items: VendorDocument[] }>('/v1/partner/documents');
-  const [busy, setBusy] = useState<DocType | null>(null);
   const [last4, setLast4] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -38,25 +39,24 @@ export function DocumentsView() {
       setProblem(t('docs.last4Error'));
       return;
     }
-    setBusy(type);
     setProblem(null);
-    try {
-      const up = await uploadForVendor(file, 'document');
-      await partnerApi.post('/v1/partner/documents', {
-        publicId: up.publicId,
-        version: up.version,
-        signature: up.signature,
-        docType: type,
-        format: up.format,
-        ...(type === 'aadhaar' ? { last4 } : {}),
-      });
-      reload();
-    } catch (e) {
-      setProblem(e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : 'upload.failed') : errorMessage(e));
-    } finally {
-      setBusy(null);
-    }
+    uploads.add([file], { type, last4 });
   }
+
+  /** Each document uploads on its own, with its own progress and cancel (UX.md §6). */
+  const uploads = useUploads<{ type: DocType; last4: string }>(async (file, opts, ctx) => {
+    const up = await uploadForVendor(file, 'document', opts);
+    await partnerApi.post('/v1/partner/documents', {
+      publicId: up.publicId,
+      version: up.version,
+      signature: up.signature,
+      docType: ctx.type,
+      format: up.format,
+      ...(ctx.type === 'aadhaar' ? { last4: ctx.last4 } : {}),
+    });
+  }, reload);
+
+  const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : 'upload.failed') : errorMessage(e));
 
   return (
     <div className="page stack" style={{ maxWidth: '40rem' }}>
@@ -65,6 +65,8 @@ export function DocumentsView() {
       <p className="notice notice-info small">{t('docs.privacy')}</p>
 
       {loading && <p className="muted">{t('common.loading')}</p>}
+      <UploadQueue items={uploads.items} onCancel={uploads.cancel} onRetry={uploads.retry} onDismiss={uploads.dismiss} reason={reason} />
+
       {(problem ?? error) && (
         <p className="notice notice-error" role="alert">
           {problem ?? error}
@@ -106,11 +108,10 @@ export function DocumentsView() {
               <input
                 type="file"
                 accept="image/jpeg,image/png,application/pdf"
-                disabled={busy !== null}
+                disabled={uploads.active}
                 onChange={(e) => void upload(type, e.target.files?.[0])}
               />
             </label>
-            {busy === type && <p className="muted small">{t('upload.preparing')}</p>}
           </section>
         );
       })}

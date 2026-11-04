@@ -31,6 +31,8 @@ import { VendorField } from '@/components/partner/VendorField';
 import { errorMessage } from '@/lib/api';
 import { partnerApi } from '@/lib/partner-api';
 import { UploadError, uploadForVendor } from '@/lib/upload';
+import { useUploads } from '@/lib/use-uploads';
+import { UploadQueue } from '@/components/UploadQueue';
 import { usePartner } from '@/lib/use-partner';
 
 const VERIFY_TONE: Record<VendorResource['verification'], string> = {
@@ -292,34 +294,33 @@ function ResourceForm({
  *  KYC page uses, registered against this car or driver. */
 function Papers({ resource: r, onChange }: { resource: VendorResource; onChange: () => void }) {
   const { t } = useTranslation();
-  const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const missing = missingDocs(r);
 
   async function upload(docType: string, file: File | undefined) {
     if (!file) return;
-    setBusy(docType);
     setProblem(null);
-    try {
-      const up = await uploadForVendor(file, 'document');
-      await partnerApi.post(`/v1/partner/resources/${r.id}/documents`, {
-        publicId: up.publicId,
-        version: up.version,
-        signature: up.signature,
-        docType,
-        format: up.format,
-      });
-      onChange();
-    } catch (e) {
-      setProblem(e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : 'upload.failed') : errorMessage(e));
-    } finally {
-      setBusy(null);
-    }
+    uploads.add([file], docType);
   }
+
+  /** One vehicle paper at a time, each with its own progress and cancel (UX.md §6). */
+  const uploads = useUploads<string>(async (file, opts, docType) => {
+    const up = await uploadForVendor(file, 'document', opts);
+    await partnerApi.post(`/v1/partner/resources/${r.id}/documents`, {
+      publicId: up.publicId,
+      version: up.version,
+      signature: up.signature,
+      docType,
+      format: up.format,
+    });
+  }, onChange);
+
+  const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : 'upload.failed') : errorMessage(e));
 
   return (
     <section className="stack" style={{ gap: '0.5rem' }}>
       <h4>{t('engine.papers')}</h4>
+      <UploadQueue items={uploads.items} onCancel={uploads.cancel} onRetry={uploads.retry} onDismiss={uploads.dismiss} reason={reason} />
       <p className="tiny muted">{t('engine.papersHint')}</p>
       {missing.length > 0 && <p className="notice notice-warning small">{t('web.resources.papersMissing')}</p>}
       {problem && (
@@ -345,11 +346,10 @@ function Papers({ resource: r, onChange }: { resource: VendorResource; onChange:
               <input
                 type="file"
                 accept="image/jpeg,image/png,application/pdf"
-                disabled={busy !== null}
+                disabled={uploads.active}
                 onChange={(e) => void upload(d.type, e.target.files?.[0])}
               />
             </label>
-            {busy === d.type && <p className="muted tiny">{t('upload.preparing')}</p>}
           </div>
         );
       })}

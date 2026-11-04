@@ -879,7 +879,9 @@
     "allFailed_one": "The file was not added. The reason is shown under the photos.",
     "allFailed_other": "{{count}} files were not added. The reasons are shown under the photos.",
     "someFailed": "{{done}} added, {{failed}} not added. The reasons are shown under the photos.",
-    "sizeUnknown": "This browser could not read that image. Save it as JPG or PNG and try again."
+    "sizeUnknown": "This browser could not read that image. Save it as JPG or PNG and try again.",
+    "title": "Uploading",
+    "cancelled": "Cancelled"
   },
   "trip": {
     "title": "Distance and arrival",
