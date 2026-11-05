@@ -1223,7 +1223,8 @@
       "checkout": "Pay with the rest of this cart",
       "myEvents": "My events",
       "reschedule": "Change or extend",
-      "review": "Leave a review"
+      "review": "Leave a review",
+      "noBookingsBody": "Your bookings will appear here once you book a vendor."
     },
     "eventPicker": {
       "pick": "Which event is this for?",
@@ -1281,7 +1282,19 @@
       "cancelled": "Cancelled",
       "cancel": "Cancel upload",
       "retry": "Try again",
-      "remove": "Remove"
+      "remove": "Remove",
+      "empty": "That file is empty. Pick it again, or choose another one."
+    },
+    "search": {
+      "lead": "Find a vendor",
+      "service": "Service",
+      "anyService": "Any service",
+      "anyServiceSub": "Every category we list",
+      "need": "What do you need?",
+      "needSub": "A name, a service, anything",
+      "where": "Where",
+      "whereSub": "The only city we serve, for now",
+      "go": "Search"
     }
   }
 }
