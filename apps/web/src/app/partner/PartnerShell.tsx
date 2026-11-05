@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { I18nextProvider, useTranslation } from 'react-i18next';
 import { resourceKinds, type ServiceSetup } from '@eventseva/app-shared';
 import type { Language } from '@eventseva/core';
+import { OfflineBanner } from '@/components/OfflineBanner';
 import { createPartnerI18n } from '@/i18n/partner';
 import { partnerLogout, setPartnerLanguage } from '@/lib/partner-api';
 import { usePartner } from '@/lib/use-partner';
@@ -106,6 +107,9 @@ function Inner({ vendor: fromServer, children }: { vendor: PublicUser | null; ch
   return (
     <>
       <Header vendor={isLogin ? null : vendor} />
+      {/* The vendor's own banner: it probes /papi, so being "online" is only claimed once the
+          API that this side of the site talks to actually answers. */}
+      <OfflineBanner probe="/papi/health" />
       <main id="main">
         {isLogin || vendor ? (
           <>

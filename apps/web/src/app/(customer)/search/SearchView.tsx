@@ -4,6 +4,7 @@
 // works without JavaScript and every result list has its own URL; the chips below are links to the
 // same URLs rather than buttons that only change state in the browser.
 import Link from 'next/link';
+import { EmptyState } from '@/components/States';
 import { useTranslation } from 'react-i18next';
 import type { Category, VendorCard as Card } from '@eventseva/app-shared';
 import { VendorCard } from '@/components/VendorCard';
@@ -44,15 +45,18 @@ export function SearchView({ categories, vendors, hasMore, failed, category, q, 
             {t('web.oops.loadFailed')}
           </p>
         ) : vendors.length === 0 ? (
-          <div className="card stack">
-            <h2>{t('search.emptyTitle')}</h2>
-            <p className="muted">{t('search.emptyBody')}</p>
-            {filtered && (
-              <Link className="btn btn-secondary" href="/search">
-                {t('web.find.clear')}
-              </Link>
-            )}
-          </div>
+          <EmptyState
+            icon="🔍"
+            title={t('search.emptyTitle')}
+            body={t('search.emptyBody')}
+            actions={
+              filtered ? (
+                <Link className="btn" href="/search">
+                  {t('web.find.clear')}
+                </Link>
+              ) : null
+            }
+          />
         ) : (
           <div className="grid">
             {vendors.map((v, i) => (

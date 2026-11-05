@@ -3,6 +3,7 @@
 // Everything this customer has booked, newest first. The same rows the app's "Bookings" tab shows,
 // from the same `GET /v1/bookings` — there is no second list anywhere.
 import Link from 'next/link';
+import { EmptyState, RowsSkeleton } from '@/components/States';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime, formatDay, rupees, type Booking } from '@eventseva/app-shared';
@@ -54,14 +55,19 @@ export function BookingsView() {
           {error}
         </p>
       )}
-      {bookings === null && !error && <p className="muted">{t('common.loading')}</p>}
+      {/* Shaped like the rows it replaces, so nothing moves when they arrive (UX.md §5). */}
+      {bookings === null && !error && <RowsSkeleton count={3} />}
       {bookings?.length === 0 && (
-        <div className="card stack">
-          <p className="muted">{t('web.account.noBookings')}</p>
-          <Link className="btn" href="/search">
-            {t('cart.browse')}
-          </Link>
-        </div>
+        <EmptyState
+          icon="📅"
+          title={t('web.account.noBookings')}
+          body={t('web.account.noBookingsBody')}
+          actions={
+            <Link className="btn" href="/search">
+              {t('cart.browse')}
+            </Link>
+          }
+        />
       )}
 
       <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: 0 }}>

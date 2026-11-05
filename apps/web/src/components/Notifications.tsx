@@ -11,6 +11,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { EmptyState, RowsSkeleton } from '@/components/States';
 import { formatDateTime, type ApiClient, type AppNotification } from '@eventseva/app-shared';
 import { errorMessage } from '@/lib/api';
 
@@ -64,14 +65,9 @@ export function NotificationFeed({ side }: { side: NotificationSide }) {
       </p>
     );
   }
-  if (!feed) return <p className="muted">{t('common.loading')}</p>;
+  if (!feed) return <RowsSkeleton count={4} />;
   if (!feed.items.length) {
-    return (
-      <div className="card stack">
-        <h2>{t('notifications.emptyTitle')}</h2>
-        <p className="muted small">{t('notifications.emptyBody')}</p>
-      </div>
-    );
+    return <EmptyState icon="🔔" title={t('notifications.emptyTitle')} body={t('notifications.emptyBody')} compact />;
   }
 
   return (
