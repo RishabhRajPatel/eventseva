@@ -10,7 +10,7 @@
 // (apps/partner/src/lib/upload.ts); this is the website doing the same.
 import type { CloudinaryUploadResult, UploadSignature } from '@eventseva/app-shared';
 
-export type UploadErrorCode = 'FILE_TOO_BIG' | 'UPLOAD_FAILED' | 'SIZE_UNKNOWN' | 'CANCELLED';
+export type UploadErrorCode = 'FILE_TOO_BIG' | 'EMPTY_FILE' | 'UPLOAD_FAILED' | 'SIZE_UNKNOWN' | 'CANCELLED';
 
 export class UploadError extends Error {
   // Declared rather than a constructor parameter property: the tests run under Node's
@@ -184,6 +184,9 @@ function postWithProgress(url: string, form: FormData, opts: UploadOptions): Pro
  */
 export async function postSigned(file: File, sig: UploadSignature, proxy: '/api' | '/papi', needsSize = false, opts: UploadOptions = {}, known: Size | null = null): Promise<Uploaded> {
   if (file.size > sig.maxBytes) throw new UploadError('FILE_TOO_BIG');
+  // A picker can hand back a zero-byte file — a cancelled camera, a file still syncing from cloud
+  // storage, a dead symlink. Sending it wastes a round trip and registers a row with no picture.
+  if (file.size === 0) throw new UploadError('EMPTY_FILE');
   const size = known ?? (await measure(file));
 
   const form = new FormData();

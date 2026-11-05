@@ -51,7 +51,7 @@ function FileAnswer({ label, help, value, onChange, message, id }: { label: stri
     onChange(await uploadAnswerFile(file, opts));
   });
 
-  const reason = (e: unknown) => (e instanceof UploadError && e.code === 'FILE_TOO_BIG' ? t('engineBook.photoTooBig') : t('engineBook.photoFailed'));
+  const reason = (e: unknown) => (e instanceof UploadError && e.code === 'FILE_TOO_BIG' ? t('engineBook.photoTooBig') : e instanceof UploadError && e.code === 'EMPTY_FILE' ? t('web.upload.empty') : t('engineBook.photoFailed'));
 
   return (
     <div className="stack" style={{ gap: '0.375rem' }}>

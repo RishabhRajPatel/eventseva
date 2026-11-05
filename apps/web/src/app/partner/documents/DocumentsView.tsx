@@ -56,7 +56,7 @@ export function DocumentsView() {
     });
   }, reload);
 
-  const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : 'upload.failed') : errorMessage(e));
+  const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : e.code === 'EMPTY_FILE' ? 'upload.empty' : 'upload.failed') : errorMessage(e));
 
   return (
     <div className="page stack" style={{ maxWidth: '40rem' }}>

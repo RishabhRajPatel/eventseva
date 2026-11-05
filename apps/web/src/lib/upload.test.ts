@@ -401,3 +401,122 @@ test('a document needs no dimensions', async () => {
   const up = await promise;
   assert.equal(up.format, 'pdf');
 });
+
+// ---- 7. the awkward files ------------------------------------------------------------------
+
+test('a 0 KB file is refused before anything is sent', async () => {
+  bitmapFor = () => ({ width: 0, height: 0 });
+  const empty = new File([], 'empty.jpg', { type: 'image/jpeg' });
+  // Nothing to decode, nothing to shrink: it survives prepare untouched…
+  const { file } = await resizePhoto(empty);
+  assert.equal(file, empty);
+  // …and the store is never asked to take it.
+  const err = await upload(empty, 'photo', xhrOpt).then(() => null, (e) => e);
+  assert.equal((err as InstanceType<typeof UploadError>).code, 'EMPTY_FILE');
+  assert.equal(FakeXhr.live.length, 0);
+});
+
+test('a corrupted image is uploaded as it is rather than refused by us', async () => {
+  // The bytes are there, the browser just cannot decode them. The store is the judge of that.
+  bitmapFor = null;
+  const broken = fileOf('half-written.jpg', 'image/jpeg', 120_000);
+  const { file, size } = await resizePhoto(broken);
+  assert.equal(file, broken);
+  assert.equal(size, null);
+});
+
+test('a PDF renamed as a JPG is not re-encoded, and the store decides', async () => {
+  // The name and the type both lie; decoding is what finds out.
+  bitmapFor = null;
+  const fake = fileOf('invoice.jpg', 'image/jpeg', 90_000);
+  const { file } = await resizePhoto(fake);
+  assert.equal(file, fake, 'left alone for the store to reject');
+  const { promise, xhr } = await started(() => upload(fake, 'photo', xhrOpt));
+  xhr.respond(400, { error: { message: 'Invalid image file' } });
+  const err = await promise.then(() => null, (e) => e);
+  assert.equal((err as InstanceType<typeof UploadError>).code, 'UPLOAD_FAILED');
+});
+
+test('an unsupported type is never treated as an image', async () => {
+  for (const [name, type] of [['notes.txt', 'text/plain'], ['clip.avi', 'video/x-msvideo'], ['app.exe', 'application/octet-stream']]) {
+    decodeCalls = 0;
+    const { file, size } = await resizePhoto(fileOf(name, type, 5000));
+    assert.equal(size, null, name);
+    assert.equal(decodeCalls, 0, `${name} should not be decoded`);
+    assert.equal(file.type, type);
+  }
+});
+
+test('a portrait photo stays portrait once the browser has applied its rotation', async () => {
+  // createImageBitmap honours EXIF orientation, so a sideways-stored portrait arrives upright and
+  // the long side to bound is its height.
+  bitmapFor = () => ({ width: 3000, height: 4000 });
+  const { size } = await resizePhoto(fileOf('IMG_2201.jpg', 'image/jpeg', 7_000_000));
+  assert.equal(size?.height, MAX_SIDE);
+  assert.equal(size?.width, 1500);
+  assert.ok(size!.height > size!.width, 'still taller than it is wide');
+});
+
+// ---- 8. what the store says ------------------------------------------------------------------
+
+test("an expired signature and the store's other refusals all read as one failure", async () => {
+  // 401 expired/invalid signature, 403 forbidden, 413 too large for the account, 500 their fault.
+  for (const status of [401, 403, 413, 500]) {
+    const { promise, xhr } = await started(() => upload(fileOf('p.jpg', 'image/jpeg', 1000), 'photo', xhrOpt));
+    xhr.respond(status, { error: { message: 'something the store said' } });
+    const err = await promise.then(() => null, (e) => e);
+    assert.equal((err as InstanceType<typeof UploadError>).code, 'UPLOAD_FAILED', `status ${status}`);
+    // Never the store's own words, and never the number.
+    assert.ok(!String((err as Error).message).includes('something the store said'));
+    assert.ok(!String((err as Error).message).includes(String(status)));
+  }
+});
+
+// ---- 9. things going wrong part-way ----------------------------------------------------------
+
+test('the connection dropping half way through is a failure, not a silent stop', async () => {
+  const seen: number[] = [];
+  const { promise, xhr } = await started(() => upload(fileOf('big.jpg', 'image/jpeg', 4_000_000), 'photo', { ...xhrOpt, onProgress: (f) => seen.push(f) }));
+  xhr.progress(2_000_000, 4_000_000);
+  xhr.networkError();
+  const err = await promise.then(() => null, (e) => e);
+  assert.equal((err as InstanceType<typeof UploadError>).code, 'UPLOAD_FAILED');
+  assert.deepEqual(seen, [0.5], 'it had reported real progress first');
+});
+
+test('cancelling and then trying again starts a clean upload', async () => {
+  const stop = new AbortController();
+  const first = await started(() => upload(fileOf('p.jpg', 'image/jpeg', 1000), 'photo', { ...xhrOpt, signal: stop.signal }));
+  stop.abort();
+  assert.equal(((await first.promise.then(() => null, (e) => e)) as InstanceType<typeof UploadError>).code, 'CANCELLED');
+
+  // A new attempt gets its own request and is unaffected by the cancelled one.
+  const second = await started(() => upload(fileOf('p.jpg', 'image/jpeg', 1000), 'photo', xhrOpt));
+  assert.notEqual(second.xhr, first.xhr);
+  second.xhr.succeed(STORE_REPLY);
+  assert.equal((await second.promise).publicId, STORE_REPLY.public_id);
+  assert.equal((first.xhr as unknown as FakeXhr).aborted, true);
+});
+
+test('the same picture chosen twice uploads twice, independently', async () => {
+  // Deliberate: the server decides whether it is a duplicate (MEDIA_DUPLICATE on the etag), and
+  // two separate choices must not silently collapse into one here.
+  const a = await started(() => upload(fileOf('same.jpg', 'image/jpeg', 1000), 'photo', xhrOpt));
+  const b = await started(() => upload(fileOf('same.jpg', 'image/jpeg', 1000), 'photo', xhrOpt));
+  assert.notEqual(a.xhr, b.xhr);
+  a.xhr.succeed(STORE_REPLY);
+  b.xhr.respond(409, { error: { message: 'already have it' } });
+  assert.equal((await a.promise).publicId, STORE_REPLY.public_id);
+  assert.equal(((await b.promise.then(() => null, (e) => e)) as InstanceType<typeof UploadError>).code, 'UPLOAD_FAILED');
+});
+
+test('one of two uploads failing leaves the other alone', async () => {
+  const pa = upload(fileOf('a.jpg', 'image/jpeg', 1000), 'photo', xhrOpt);
+  const pb = upload(fileOf('b.jpg', 'image/jpeg', 1000), 'photo', xhrOpt);
+  for (let i = 0; i < 40 && FakeXhr.live.length < 2; i++) await new Promise((r) => setImmediate(r));
+  const [xa, xb] = FakeXhr.live;
+  xa.networkError();
+  xb.succeed(STORE_REPLY);
+  assert.equal(((await pa.then(() => null, (e) => e)) as InstanceType<typeof UploadError>).code, 'UPLOAD_FAILED');
+  assert.equal((await pb).publicId, STORE_REPLY.public_id, 'the second one still finished');
+});
