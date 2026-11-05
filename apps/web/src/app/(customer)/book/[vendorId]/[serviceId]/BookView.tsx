@@ -11,7 +11,7 @@
 // charging a number the customer never saw.
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   DAY_OFFSETS,
@@ -26,7 +26,7 @@ import {
   formProblem,
   formatClock,
   istIso,
-  newKey,
+  idempotency,
   offsetDay,
   rupees,
   startProblem,
@@ -157,6 +157,9 @@ export function BookView({ vendorId, vendorName, service, lang }: Props) {
 
   // ---- sending ----
   const [sending, setSending] = useState(false);
+  /** Survives re-renders, so a retry of the same booking carries the key the first attempt used. */
+  const keys = useRef(idempotency());
+  const sendingRef = useRef(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const [tried, setTried] = useState(false);
@@ -170,14 +173,21 @@ export function BookView({ vendorId, vendorName, service, lang }: Props) {
   async function bookNow() {
     setTried(true);
     if (!request || !quote) return;
+    // The guard is here as well as on the button: `sending` is state, so two clicks dispatched
+    // before React re-renders would both get past `disabled`.
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     setSendError(null);
     try {
+      const body = { ...request, expectedTotalPaise: quote.totalPaise, ...(payMode === 'cash' ? { payMode } : {}) };
       const { id } = await api.request<{ id: string }>('POST', '/v1/engine-bookings', {
-        body: { ...request, expectedTotalPaise: quote.totalPaise, ...(payMode === 'cash' ? { payMode } : {}) },
-        // A retried click never makes a second booking.
-        headers: { 'Idempotency-Key': newKey() },
+        body,
+        // One key per request, held across retries — a fresh key each time would make the header
+        // decorative and a retry after a timeout a second booking.
+        headers: { 'Idempotency-Key': keys.current.keyFor(body) },
       });
+      keys.current.done();
       router.push(`/account/bookings/${id}`);
     } catch (e) {
       // The vendor changed the price between the quote and the request: show the new one and let
@@ -189,6 +199,7 @@ export function BookView({ vendorId, vendorName, service, lang }: Props) {
       } else {
         setSendError(errorMessage(e));
       }
+      sendingRef.current = false;
       setSending(false);
     }
   }

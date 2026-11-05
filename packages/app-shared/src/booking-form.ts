@@ -199,7 +199,7 @@ export function toRequest(s: PublicEngineService, f: EngineForm): EngineBookingR
 }
 
 /** A fresh key per request, so a retried tap never makes a second booking. */
-export const newKey = (prefix = 'book') => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+export { idempotency, newKey } from './idempotency';
 
 export const fieldLabel = (f: Pick<FieldDef, 'label'>, lang: Language) => (lang === 'hi' ? f.label.hi : f.label.en);
 

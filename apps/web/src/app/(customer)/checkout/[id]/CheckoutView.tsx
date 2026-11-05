@@ -8,7 +8,7 @@
 // The page polls while anything is still waiting, because a vendor may answer from their phone
 // while this tab is open.
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime, rupees, type CheckoutPaymentOrder, type CheckoutView as Checkout } from '@eventseva/app-shared';
 import { BookingStatusBadge } from '@/components/BookingStatusBadge';
@@ -24,6 +24,7 @@ export function CheckoutView({ checkoutId }: { checkoutId: string }) {
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
+  const payingRef = useRef(false);
   const [payError, setPayError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -56,6 +57,10 @@ export function CheckoutView({ checkoutId }: { checkoutId: string }) {
 
   async function pay() {
     if (!checkout) return;
+    // A second payment is the worst thing a double click can do here, and `paying` is state: it
+    // only reaches the button on the next render. This guard is the one that actually holds.
+    if (payingRef.current) return;
+    payingRef.current = true;
     setPaying(true);
     setPayError(null);
     try {
@@ -73,12 +78,15 @@ export function CheckoutView({ checkoutId }: { checkoutId: string }) {
       if (!(e instanceof PaymentCancelled)) setPayError(errorMessage(e));
       await load();
     } finally {
+      payingRef.current = false;
       setPaying(false);
     }
   }
 
   /** Development only: pays without opening Razorpay. The API refuses it unless it runs a fake gateway. */
   async function payDev() {
+    if (payingRef.current) return;
+    payingRef.current = true;
     setPaying(true);
     setPayError(null);
     try {
@@ -86,6 +94,7 @@ export function CheckoutView({ checkoutId }: { checkoutId: string }) {
     } catch (e) {
       setPayError(errorMessage(e));
     } finally {
+      payingRef.current = false;
       setPaying(false);
     }
   }

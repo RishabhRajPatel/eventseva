@@ -7,10 +7,11 @@
 // `expectedTotalPaise`: if a vendor changed a price in between, the server refuses rather than
 // booking a different number, and the customer is shown the new total to accept.
 import Link from 'next/link';
+import { EmptyState } from '@/components/States';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime, newKey, rupees, type CheckoutResult, type Quote } from '@eventseva/app-shared';
+import { formatDateTime, idempotency, rupees, type CheckoutResult, type Quote } from '@eventseva/app-shared';
 import { ApiError, api, errorMessage } from '@/lib/api';
 import { cart, useCart } from '@/lib/cart';
 import { useLoggedIn } from '@/lib/use-user';
@@ -32,6 +33,9 @@ export function CartView() {
   const [quote, setQuote] = useState<CartQuote | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  /** One key for this cart, kept across retries; a new one once it has actually checked out. */
+  const keys = useRef(idempotency('cart'));
+  const sendingRef = useRef(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
   /**
@@ -67,14 +71,20 @@ export function CartView() {
 
   async function send() {
     if (!total) return;
+    // Also guarded here, not only by `disabled`: `sending` is state and lands a render later.
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     setSendError(null);
     try {
+      const body = { items: items.map((i) => i.request), bundleId: bundle?.id, expectedTotalPaise: total.totalPaise };
       const checkout = await api.request<CheckoutResult>('POST', '/v1/checkouts', {
-        body: { items: items.map((i) => i.request), bundleId: bundle?.id, expectedTotalPaise: total.totalPaise },
-        // The same key returns the same checkout, so a retried click never books twice.
-        headers: { 'Idempotency-Key': newKey('cart') },
+        body,
+        // The same key returns the same checkout — so it has to be the same key on a retry, which
+        // means minting it from the body rather than afresh on every attempt.
+        headers: { 'Idempotency-Key': keys.current.keyFor(body) },
       });
+      keys.current.done();
       cart.clear();
       router.push(`/checkout/${checkout.id}`);
     } catch (e) {
@@ -88,6 +98,7 @@ export function CartView() {
       } else {
         setSendError(errorMessage(e));
       }
+      sendingRef.current = false;
       setSending(false);
     }
   }
@@ -108,13 +119,16 @@ export function CartView() {
   if (!items.length) {
     return (
       <div className="page">
-        <div className="card stack">
-          <h1>{t('cart.empty')}</h1>
-          <p className="muted">{t('cart.emptyBody')}</p>
-          <Link className="btn" href="/search">
-            {t('cart.browse')}
-          </Link>
-        </div>
+        <EmptyState
+          icon="🛒"
+          title={t('cart.empty')}
+          body={t('cart.emptyBody')}
+          actions={
+            <Link className="btn" href="/search">
+              {t('cart.browse')}
+            </Link>
+          }
+        />
       </div>
     );
   }
