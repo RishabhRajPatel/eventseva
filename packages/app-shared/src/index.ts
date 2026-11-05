@@ -1,5 +1,6 @@
 export * from './api';
 export * from './booking-form';
+export * from './error-text';
 export * from './cart-store';
 export * from './cloudinary';
 export * from './phone';
