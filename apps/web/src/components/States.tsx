@@ -96,7 +96,7 @@ export function Skeleton({ width = '100%', height = '1rem', radius }: { width?: 
 export function CardSkeleton() {
   return (
     <div className="card stack" aria-hidden="true">
-      <Skeleton height="10rem" radius="var(--radius)" />
+      <Skeleton height="10rem" radius="0" />
       <Skeleton width="70%" height="1.125rem" />
       <Skeleton width="45%" />
       <Skeleton width="30%" />

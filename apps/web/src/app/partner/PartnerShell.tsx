@@ -110,7 +110,7 @@ function Inner({ vendor: fromServer, children }: { vendor: PublicUser | null; ch
       {/* The vendor's own banner: it probes /papi, so being "online" is only claimed once the
           API that this side of the site talks to actually answers. */}
       <OfflineBanner probe="/papi/health" />
-      <main id="main">
+      <main id="main" className="partner-main">
         {isLogin || vendor ? (
           <>
             {vendor && !isLogin && <StatusBanner vendor={vendor} />}

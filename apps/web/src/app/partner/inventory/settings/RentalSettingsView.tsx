@@ -95,7 +95,7 @@ export function RentalSettingsView() {
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '40rem' }}>
+    <div className="page page-form stack">
       <div className="spread">
         <h1>{t('rentalSettings.title')}</h1>
         <Link className="chip" href="/partner/inventory">

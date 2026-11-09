@@ -83,7 +83,7 @@ export function LoginView() {
   }
 
   return (
-    <div className="page" style={{ maxWidth: '26rem' }}>
+    <div className="page page-narrow">
       <div className="card stack">
         <h1>{t('web.signIn.heading')}</h1>
         {params.get('reason') === 'expired' && <p className="notice notice-warning">{t('web.signIn.expired')}</p>}
@@ -101,7 +101,17 @@ export function LoginView() {
                 autoFocus
                 placeholder={t('login.placeholder')}
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  // Typing is how someone fixes the thing they were just told about, so the
+                  // message goes as soon as the number becomes valid rather than on the next blur.
+                  if (error && tenDigits(e.target.value)) setError(null);
+                }}
+                onBlur={(e) => {
+                  // docs/UX.md §3: validate as the field is left, and again on submit. Only a
+                  // field that was actually filled in — leaving an empty one is not a mistake yet.
+                  if (e.target.value.trim() && !tenDigits(e.target.value)) setError(t('login.invalidPhone'));
+                }}
                 aria-describedby={error ? 'login-error' : undefined}
                 aria-invalid={error ? true : undefined}
               />

@@ -4,7 +4,7 @@ import Link from 'next/link';
 
 export default function NotFound() {
   return (
-    <div className="page" style={{ maxWidth: '32rem' }}>
+    <div className="page page-form">
       <div className="card stack">
         <h1>We could not find that page</h1>
         <p className="muted" lang="hi">

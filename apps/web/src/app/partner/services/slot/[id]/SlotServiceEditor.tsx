@@ -93,7 +93,7 @@ export function SlotServiceEditor({ serviceId }: { serviceId: string | null }) {
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '36rem' }}>
+    <div className="page page-form stack">
       <h1>{serviceId ? t('service.editTitle') : t('catalog.newService')}</h1>
 
       <form

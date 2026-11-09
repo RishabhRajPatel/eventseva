@@ -123,7 +123,7 @@ export function BusinessView() {
   const missing = vendor?.missingForReview ?? [];
 
   return (
-    <div className="page stack" style={{ maxWidth: '44rem' }}>
+    <div className="page page-read stack">
       <h1>{exists ? t('business.title') : t('onboarding.businessTitle')}</h1>
       {!exists && <p className="muted">{t('onboarding.businessSubtitle')}</p>}
 

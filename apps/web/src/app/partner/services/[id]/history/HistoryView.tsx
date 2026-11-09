@@ -13,7 +13,7 @@ export function HistoryView({ serviceId }: { serviceId: string }) {
   const { data, error, loading } = usePartner<{ items: ServiceConfigChange[] }>(`/v1/partner/engine-services/${serviceId}/history`);
 
   return (
-    <div className="page stack" style={{ maxWidth: '44rem' }}>
+    <div className="page page-read stack">
       <div className="spread">
         <h1>{t('serviceConfig.history')}</h1>
         <Link className="chip" href={`/partner/services/${serviceId}`}>

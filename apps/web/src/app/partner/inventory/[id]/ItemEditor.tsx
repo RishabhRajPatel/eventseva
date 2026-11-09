@@ -182,7 +182,7 @@ export function ItemEditor({ itemId }: { itemId: string | null }) {
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '44rem' }}>
+    <div className="page page-read stack">
       <h1>{itemId ? t('inventory.editTitle') : t('inventory.newTitle')}</h1>
 
       <form

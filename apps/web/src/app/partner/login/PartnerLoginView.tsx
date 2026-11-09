@@ -76,7 +76,7 @@ export function PartnerLoginView() {
   }
 
   return (
-    <div className="page" style={{ maxWidth: '26rem' }}>
+    <div className="page page-narrow">
       <div className="card stack">
         <h1>{t('web.signIn.heading')}</h1>
         {params.get('reason') === 'expired' && <p className="notice notice-warning">{t('web.signIn.expired')}</p>}

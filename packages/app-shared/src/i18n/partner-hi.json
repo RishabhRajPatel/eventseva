@@ -1492,7 +1492,8 @@
     "bundleSaved": "पैकेज सेव हो गया",
     "bundleRemoved": "पैकेज हटा दिया",
     "deleteBundleBody": "ग्राहक इसे अब पैकेज की तरह बुक नहीं कर पाएँगे।",
-    "openFile": "{{type}} खोलें"
+    "openFile": "{{type}} खोलें",
+    "onRequest": "माँग पर"
   },
   "carTrip": {
     "title": "ट्रिप",
@@ -1672,5 +1673,8 @@
       "papersMissing": "ज़रूरी कागज़ अपलोड करें ताकि EventSeva जाँच कर सके।"
     },
     "itemsHint": "हर शामिल चीज़ के लिए एक लाइन।"
+  },
+  "rent": {
+    "title": "किराये पर सामान"
   }
 }

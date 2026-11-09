@@ -37,7 +37,7 @@ export function NotificationsView() {
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '40rem' }}>
+    <div className="page page-form stack">
       <h1>{t('notifications.title')}</h1>
       <NotificationFeed side={side} />
     </div>

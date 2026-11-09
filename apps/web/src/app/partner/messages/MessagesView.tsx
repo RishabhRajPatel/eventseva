@@ -21,7 +21,7 @@ export function MessagesView() {
   const { t, i18n } = useTranslation();
   const lang = (i18n.language === 'hi' ? 'hi' : 'en') as Language;
   return (
-    <div className="page stack" style={{ maxWidth: '40rem' }}>
+    <div className="page page-form stack">
       <h1>{t('chat.title')}</h1>
       <ConversationList side={vendorSide(t, lang)} />
     </div>

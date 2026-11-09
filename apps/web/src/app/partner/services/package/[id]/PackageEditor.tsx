@@ -70,7 +70,7 @@ export function PackageEditor({ packageId }: { packageId: string | null }) {
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '36rem' }}>
+    <div className="page page-form stack">
       <h1>{packageId ? t('package.editTitle') : t('catalog.newPackage')}</h1>
 
       <form

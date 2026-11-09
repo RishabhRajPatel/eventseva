@@ -38,7 +38,7 @@ export function MessagesView() {
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '40rem' }}>
+    <div className="page page-form stack">
       <h1>{t('chat.title')}</h1>
       <ConversationList side={customerSide(t, lang)} />
     </div>

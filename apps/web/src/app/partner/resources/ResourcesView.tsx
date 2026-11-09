@@ -62,7 +62,7 @@ export function ResourcesView() {
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '44rem' }}>
+    <div className="page page-read stack">
       <h1>{t('web.resources.title')}</h1>
       <p className="muted small">{t('web.resources.subtitle')}</p>
 

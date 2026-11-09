@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
 import type { Category, CuratedPackage, Offer, VendorCard as Card } from '@eventseva/app-shared';
 import { rupees } from '@eventseva/app-shared';
+import { Rail } from '@/components/Rail';
 import { SearchHero } from '@/components/SearchHero';
 import { VendorCard } from '@/components/VendorCard';
 
@@ -14,29 +15,27 @@ export function HomeView({ categories, featured, packages, offers }: { categorie
   const bookable = packages.filter((p) => p.available).slice(0, 3);
 
   return (
-    <div style={{ paddingBottom: '4rem' }}>
+    <div className="page stack" style={{ gap: '2.5rem' }}>
       <SearchHero categories={categories} offers={offers} />
 
-      <div className="page stack" style={{ gap: '2.5rem' }}>
-
       {featured.length > 0 && (
-        <section className="stack" aria-labelledby="featured-heading">
+        <section className="panel" aria-labelledby="featured-heading">
           <div className="section-head">
             <h2 id="featured-heading">{t('home.topVendors')}</h2>
             <Link href="/search">{t('home.seeAll')}</Link>
           </div>
-          <div className="grid">
+          <Rail label={t('home.topVendors')}>
             {featured.map((v, i) => (
               <VendorCard key={v.id} vendor={v} priority={i < 4} />
             ))}
-          </div>
+          </Rail>
         </section>
       )}
 
       {bookable.length > 0 && (
-        <section className="stack" aria-labelledby="packages-heading">
+        <section className="panel" aria-labelledby="packages-heading">
           <h2 id="packages-heading">{t('web.home.packagesTitle')}</h2>
-          <div className="grid-wide">
+          <Rail wide label={t('web.home.packagesTitle')}>
             {bookable.map((p) => {
               const total = p.services.reduce((sum, s) => sum + s.pricePaise, 0);
               return (
@@ -53,11 +52,11 @@ export function HomeView({ categories, featured, packages, offers }: { categorie
                 </article>
               );
             })}
-          </div>
+          </Rail>
         </section>
       )}
 
-      <section className="stack" aria-labelledby="how-heading">
+      <section className="panel" aria-labelledby="how-heading">
         <h2 id="how-heading">{t('web.home.howTitle')}</h2>
         <ol className="grid" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
           {([1, 2, 3] as const).map((n) => (
@@ -70,7 +69,6 @@ export function HomeView({ categories, featured, packages, offers }: { categorie
           ))}
         </ol>
       </section>
-      </div>
     </div>
   );
 }

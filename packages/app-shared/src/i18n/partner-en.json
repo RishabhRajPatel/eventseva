@@ -1492,7 +1492,8 @@
     "bundleSaved": "Package saved",
     "bundleRemoved": "Package removed",
     "deleteBundleBody": "Customers can no longer book it as a package.",
-    "openFile": "Open {{type}}"
+    "openFile": "Open {{type}}",
+    "onRequest": "On request"
   },
   "carTrip": {
     "title": "Trip",
@@ -1672,5 +1673,8 @@
       "papersMissing": "Upload the required papers so EventSeva can verify this."
     },
     "itemsHint": "One line for each thing included."
+  },
+  "rent": {
+    "title": "Rent items"
   }
 }

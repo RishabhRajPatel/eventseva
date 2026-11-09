@@ -74,7 +74,7 @@ export function ProfileView() {
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '34rem' }}>
+    <div className="page page-form stack">
       <h1>{t('web.account.title')}</h1>
 
       {error && (

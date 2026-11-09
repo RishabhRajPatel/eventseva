@@ -202,7 +202,7 @@ export function ServiceEditor({ serviceId }: { serviceId: string | null }) {
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '48rem' }}>
+    <div className="page page-read stack">
       <div className="spread">
         <h1>{serviceId ? t('engine.editService') : t('engine.newService')}</h1>
         {serviceId && (

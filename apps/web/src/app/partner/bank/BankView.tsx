@@ -57,7 +57,7 @@ export function BankView() {
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '36rem' }}>
+    <div className="page page-form stack">
       <h1>{t('bank.title')}</h1>
       <p className="muted small">{t('bank.note')}</p>
 

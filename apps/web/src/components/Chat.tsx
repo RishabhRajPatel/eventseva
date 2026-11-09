@@ -141,7 +141,7 @@ export function ChatThread({ side, conversationId, title }: { side: ChatSide; co
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '40rem' }}>
+    <div className="page page-form stack">
       <h1>{title}</h1>
       {!phoneShared && <p className="notice notice-info small">{t('chat.phoneHint')}</p>}
 

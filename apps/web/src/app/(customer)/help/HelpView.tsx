@@ -32,7 +32,7 @@ export function HelpView() {
   }
 
   return (
-    <div className="page stack" style={{ maxWidth: '44rem' }}>
+    <div className="page page-read stack">
       <h1>{t('help.title')}</h1>
 
       <section className="card stack">

@@ -59,7 +59,7 @@ export function DocumentsView() {
   const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : e.code === 'EMPTY_FILE' ? 'upload.empty' : 'upload.failed') : errorMessage(e));
 
   return (
-    <div className="page stack" style={{ maxWidth: '40rem' }}>
+    <div className="page page-form stack">
       <h1>{t('docs.title')}</h1>
       <p className="muted small">{t('docs.subtitle')}</p>
       <p className="notice notice-info small">{t('docs.privacy')}</p>
