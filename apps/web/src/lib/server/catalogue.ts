@@ -3,7 +3,7 @@
 //
 // These routes need no login, so they go straight to the API rather than through /api (which is
 // there to attach a token). Anything that belongs to one customer is fetched in the browser instead.
-import type { Category, City, CuratedPackage, Offer, Paged, PublicEngineService, VendorCard, VendorDetail } from '@eventseva/app-shared';
+import type { Category, City, CuratedPackage, Offer, Paged, PublicEngineService, VendorCard, VendorDetail, VendorFacets, VendorSort } from '@eventseva/app-shared';
 import type { Language } from '@eventseva/core';
 import { isId } from '../ids';
 import { API_URL } from './tokens';
@@ -17,10 +17,13 @@ export class CatalogueError extends Error {
   }
 }
 
-async function get<T>(path: string, lang: Language, query: Record<string, string | number | undefined> = {}, revalidate = REVALIDATE_SEC): Promise<T> {
+type QueryValue = string | number | undefined | string[];
+
+async function get<T>(path: string, lang: Language, query: Record<string, QueryValue> = {}, revalidate = REVALIDATE_SEC): Promise<T> {
   const qs = Object.entries(query)
-    .filter(([, v]) => v !== undefined && v !== '')
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+    .filter(([, v]) => v !== undefined && v !== '' && (!Array.isArray(v) || v.length > 0))
+    // A filter that can be chosen more than once (areas) is repeated, which is how the API reads it.
+    .flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map((one) => `${encodeURIComponent(k)}=${encodeURIComponent(String(one))}`))
     .join('&');
   const res = await fetch(`${API_URL}${path}${qs ? `?${qs}` : ''}`, {
     headers: { Accept: 'application/json', 'Accept-Language': lang },
@@ -44,8 +47,24 @@ export const getCities = (lang: Language) => get<{ items: City[] }>('/v1/cities'
 export const getOffers = (lang: Language) => get<{ items: Offer[] }>('/v1/offers', lang);
 export const getPackages = (lang: Language, eventType?: string) => get<{ items: CuratedPackage[] }>('/v1/packages', lang, { eventType });
 
-export const searchVendors = (lang: Language, query: { category?: string; q?: string; cityId?: number; page?: number; limit?: number; sort?: string }) =>
-  get<Paged<VendorCard>>('/v1/vendors', lang, query);
+/** Everything a vendor list can be narrowed by. The facet counts are read with the same shape. */
+export interface VendorQuery {
+  category?: string;
+  q?: string;
+  cityId?: number;
+  area?: string[];
+  minRating?: number;
+  maxPricePaise?: number;
+  page?: number;
+  limit?: number;
+  sort?: VendorSort;
+}
+
+export const searchVendors = (lang: Language, query: VendorQuery) => get<Paged<VendorCard>>('/v1/vendors', lang, { ...query });
+
+/** How many vendors these filters match in total, and the areas they are in. */
+export const getVendorFacets = (lang: Language, query: Omit<VendorQuery, 'page' | 'limit' | 'sort'>) =>
+  get<VendorFacets>('/v1/vendors/facets', lang, { ...query });
 
 /**
  * An id out of the URL that is not an id at all is a missing vendor, not a failed request: the API

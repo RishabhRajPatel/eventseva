@@ -8,6 +8,7 @@ export * from './rental-form';
 export * from './resource-form';
 export * from './service-config-form';
 export * from './vendor-bookings';
+export * from './vendor-search';
 export * from './vendor-calendar';
 export * from './vendor-money';
 export * from './format';

@@ -100,7 +100,8 @@
     "sortBy": {
       "popular": "लोकप्रिय",
       "priceLow": "क़ीमत: कम से ज़्यादा",
-      "rating": "सबसे अच्छी रेटिंग"
+      "rating": "सबसे अच्छी रेटिंग",
+      "name": "नाम (अ–ज्ञ)"
     },
     "allServices": "सभी सेवाएँ",
     "title": "{{what}} · प्रयागराज",
@@ -1181,7 +1182,23 @@
       "privacy": "प्राइवेसी नीति",
       "deletion": "मेरा अकाउंट मिटाएँ",
       "app": "Android ऐप पाएँ",
-      "rights": "© {{year}} EventSeva, प्रयागराज"
+      "rights": "© {{year}} EventSeva, प्रयागराज",
+      "about": "प्रयागराज में हॉल, डीजे, रसोइये, फ़ोटोग्राफ़र, टेंट और शादी की गाड़ियाँ — असली दाम, असली तारीख़ें, एक बुकिंग।",
+      "exploreHeading": "खोजें",
+      "accountHeading": "आपका अकाउंट",
+      "vendorsHeading": "वेंडर के लिए",
+      "supportHeading": "मदद",
+      "services": "सभी सेवाएँ",
+      "myBookings": "मेरी बुकिंग",
+      "messages": "संदेश",
+      "cart": "कार्ट",
+      "vendorDashboard": "वेंडर डैशबोर्ड",
+      "listBusiness": "अपना काम सूची में डालें",
+      "badgeVerified": "हर वेंडर जाँचा हुआ",
+      "badgePrices": "दाम वेंडर तय करता है",
+      "badgeRefund": "लिखित रिफ़ंड नीति",
+      "badgeLanguages": "हिन्दी और English",
+      "socialHeading": "हमें फ़ॉलो करें"
     },
     "find": {
       "heading": "प्रयागराज के वेंडर",
@@ -1194,7 +1211,34 @@
       "clear": "फ़िल्टर हटाएँ",
       "results_one": "{{count}} वेंडर",
       "results_other": "{{count}} वेंडर",
-      "more": "और दिखाएँ"
+      "more": "और दिखाएँ",
+      "areas": "इलाक़े",
+      "rating": "रेटिंग",
+      "travels": "{{km}} किमी तक जाते हैं",
+      "viewDetails": "पूरा देखें",
+      "applied_one": "{{count}} फ़िल्टर लगा है",
+      "applied_other": "{{count}} फ़िल्टर लगे हैं",
+      "removeFilter": "फ़िल्टर हटाएँ: {{name}}",
+      "scrollBack": "पिछले क्रम विकल्प",
+      "scrollOn": "और क्रम विकल्प"
+    },
+    "services": {
+      "all": "सभी सेवाएँ",
+      "indexTitle": "प्रयागराज में आयोजन की सेवाएँ",
+      "indexLead": "कोई सेवा चुनें और उसके वेंडर देखें।",
+      "heading": "प्रयागराज में {{name}}",
+      "lead": "सही दाम, सही तारीख़ें, और वेंडर जिन्हें पैसे देने से पहले परख सकते हैं।",
+      "top": "लोकप्रिय {{name}}",
+      "seeAll": "सभी {{name}} देखें",
+      "emptyTitle": "कोई {{name}} नहीं मिला",
+      "emptyBody": "यहाँ अभी कुछ नहीं मिला। कोई दूसरी सेवा चुनें, या सभी में खोजें।",
+      "browseAll": "सभी सेवाएँ देखें",
+      "clearQuery": "खोज हटाएँ",
+      "resultsFor": "“{{q}}” से मिलते {{name}}",
+      "searchIn": "{{name}} में खोजें",
+      "other": "दूसरी सेवाएँ",
+      "crumb": "सेवाएँ",
+      "crumbs": "आप कहाँ हैं"
     },
     "signIn": {
       "heading": "बुक करने के लिए लॉग इन करें",

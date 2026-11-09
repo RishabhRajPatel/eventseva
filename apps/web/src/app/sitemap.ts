@@ -19,7 +19,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     optionalCatalogue(searchVendors('en', { limit: 50 })),
   ]);
 
-  const fixed = ['', '/search', '/packages', '/help'].map((path) => ({
+  const fixed = ['', '/search', '/services', '/packages', '/help'].map((path) => ({
     url: `${siteUrl}${path}`,
     changeFrequency: 'daily' as const,
     priority: path === '' ? 1 : 0.7,
@@ -27,11 +27,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   return [
     ...fixed,
-    ...(categories?.items ?? []).map((c) => ({
-      url: `${siteUrl}/search?category=${encodeURIComponent(c.slug)}`,
-      changeFrequency: 'daily' as const,
-      priority: 0.8,
-    })),
+    // A service's own page, and the list of its vendors. `/search?category=…` used to stand in for
+    // both; it now redirects to the second of these, so only these two are offered.
+    ...(categories?.items ?? []).flatMap((c) => [
+      { url: `${siteUrl}/services/${encodeURIComponent(c.slug)}`, changeFrequency: 'daily' as const, priority: 0.9 },
+      { url: `${siteUrl}/services/${encodeURIComponent(c.slug)}/search`, changeFrequency: 'daily' as const, priority: 0.8 },
+    ]),
     ...(vendors?.items ?? []).map((v) => ({
       url: `${siteUrl}/vendors/${v.id}`,
       changeFrequency: 'weekly' as const,

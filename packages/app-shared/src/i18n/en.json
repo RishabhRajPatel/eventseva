@@ -100,7 +100,8 @@
     "sortBy": {
       "popular": "Popular",
       "priceLow": "Price: low to high",
-      "rating": "Top rated"
+      "rating": "Top rated",
+      "name": "Name (A–Z)"
     },
     "allServices": "All services",
     "title": "{{what}} · Prayagraj",
@@ -1181,7 +1182,23 @@
       "privacy": "Privacy policy",
       "deletion": "Delete my account",
       "app": "Get the Android app",
-      "rights": "© {{year}} EventSeva, प्रयागराज"
+      "rights": "© {{year}} EventSeva, प्रयागराज",
+      "about": "Halls, DJs, cooks, photographers, tents and wedding cars in Prayagraj — real prices, real dates, one booking.",
+      "exploreHeading": "Explore",
+      "accountHeading": "Your account",
+      "vendorsHeading": "For vendors",
+      "supportHeading": "Support",
+      "services": "All services",
+      "myBookings": "My bookings",
+      "messages": "Messages",
+      "cart": "Cart",
+      "vendorDashboard": "Vendor dashboard",
+      "listBusiness": "List your business",
+      "badgeVerified": "Every vendor reviewed",
+      "badgePrices": "Prices set by the vendor",
+      "badgeRefund": "Written refund policy",
+      "badgeLanguages": "हिन्दी and English",
+      "socialHeading": "Follow us"
     },
     "find": {
       "heading": "Vendors in Prayagraj",
@@ -1194,7 +1211,34 @@
       "clear": "Clear filters",
       "results_one": "{{count}} vendor",
       "results_other": "{{count}} vendors",
-      "more": "Show more"
+      "more": "Show more",
+      "areas": "Areas",
+      "rating": "Rating",
+      "travels": "Travels up to {{km}} km",
+      "viewDetails": "View details",
+      "applied_one": "{{count}} filter applied",
+      "applied_other": "{{count}} filters applied",
+      "removeFilter": "Remove filter: {{name}}",
+      "scrollBack": "Earlier sort options",
+      "scrollOn": "More sort options"
+    },
+    "services": {
+      "all": "All services",
+      "indexTitle": "Event services in Prayagraj",
+      "indexLead": "Pick a service to see the vendors who offer it.",
+      "heading": "{{name}} in Prayagraj",
+      "lead": "Real prices, real dates, and vendors you can check before you pay.",
+      "top": "Popular {{name}}",
+      "seeAll": "See all {{name}}",
+      "emptyTitle": "No {{name}} found",
+      "emptyBody": "Nothing here matches yet. Try another service, or search all of them.",
+      "browseAll": "Browse every service",
+      "clearQuery": "Clear the search",
+      "resultsFor": "{{name}} matching “{{q}}”",
+      "searchIn": "Search in {{name}}",
+      "other": "Other services",
+      "crumb": "Services",
+      "crumbs": "Where you are"
     },
     "signIn": {
       "heading": "Log in to book",

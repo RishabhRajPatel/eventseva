@@ -123,7 +123,28 @@ Ask before anything that cannot be undone or costs money: delete, cancel a booki
   - The vendor sees only the distance until the advance is paid.
   - Customers never see where a vendor starts from.
 
-## 9. Admin panel (web)
+## 9. Finding vendors (website)
+
+Every service an admin publishes has its **own pages**: `/services/<slug>` to search it, and
+`/services/<slug>/search` for the results. `/search` is the same two things across all services.
+`/search?category=…` redirects to the service's own page, so one list has one address. Nothing
+branches on a slug — the pages are built from `GET /v1/categories`.
+
+A results page is one shape, shared by both:
+
+| Part | Rule |
+|---|---|
+| Geometry | 73rem row = 285.8px filters + 1rem gap + the results column, centred in a 79.4rem container. A **grid**, with `minmax(0, 1fr)` and `min-width: 0` as a pair, or a scrolling child widens the page |
+| Search bar | A band across the window, pinned at `top: 0`. Above the desktop width the site header scrolls away and the bar takes the top; below it, the bar scrolls and the header stays — a stacked bar is four boxes tall and would hide the results |
+| Sidebar | Rendered **always**, results or none: a conditional aside leaves the results column as the grid's only child and drops it into the filter track. Sticky, with its own scroll, so a filter list longer than the screen stays reachable |
+| Filters | A plain GET form to the same page: filtering works with JavaScript off, and every combination has its own URL. Only filters the server can apply (`docs/API.md`, `GET /v1/vendors`) |
+| Counts | Facet counts come from `GET /v1/vendors/facets` — the whole result, not the page on screen, and a facet's own filter does not shrink its own count. Never counted in the browser from the rows that happen to be loaded |
+| Active filters | One removable chip each, above the list. "Clear all" alone throws away the three filters that were wanted |
+| Sort | Links, not buttons, and only orders the database can do. `nearest` needs a venue pin, which a browser does not have, so it is not offered |
+| Changing one | `replace`, not push: a history entry per filter click makes Back undo them one at a time instead of leaving the page |
+| On a phone | The results come first; the filters are a sheet behind one button, with Clear and Apply pinned to the bottom of it |
+
+## 10. Admin panel (web)
 
 The same rules, adapted for the web:
 

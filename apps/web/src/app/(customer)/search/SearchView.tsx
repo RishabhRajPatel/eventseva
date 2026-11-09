@@ -1,121 +1,97 @@
 'use client';
 
-// The filters and the results. The form submits as a plain GET to this same page, so filtering
-// works without JavaScript and every result list has its own URL; the chips below are links to the
-// same URLs rather than buttons that only change state in the browser.
+// Vendors across every service: the same results layout as a service's own page — what narrows the
+// list down the left, how it is ordered across the top, one wide row per vendor — with the service
+// left open.
+//
+// Choosing one service leaves this page: each has its own results page (`/services/<slug>/search`),
+// and that is where its list lives. This page is the one that spans all of them.
 import Link from 'next/link';
-import { EmptyState } from '@/components/States';
 import { useTranslation } from 'react-i18next';
-import type { Category, VendorCard as Card } from '@eventseva/app-shared';
-import { VendorCard } from '@/components/VendorCard';
+import type { Category, VendorCard as Card, VendorFacets } from '@eventseva/app-shared';
+import { ActiveFilters } from '@/components/search/ActiveFilters';
+import { FilterSidebar } from '@/components/search/FilterSidebar';
+import { ResultsBar } from '@/components/search/ResultsBar';
+import { SortStrip } from '@/components/search/SortStrip';
+import { VendorRow } from '@/components/search/VendorRow';
+import { EmptyState } from '@/components/States';
+import { activeFilters, filterHref, NO_FILTERS, type VendorFilters } from '@/lib/vendor-query';
 
 interface Props {
   categories: Category[];
   vendors: Card[];
+  facets: VendorFacets | null;
   hasMore: boolean;
   failed: boolean;
-  category: string;
-  q: string;
-  page: number;
+  filters: VendorFilters;
 }
 
-const href = (params: { category?: string; q?: string; page?: number }) => {
-  const s = new URLSearchParams();
-  if (params.category) s.set('category', params.category);
-  if (params.q) s.set('q', params.q);
-  if (params.page && params.page > 1) s.set('page', String(params.page));
-  const qs = s.toString();
-  return `/search${qs ? `?${qs}` : ''}`;
-};
+const BASE = '/search';
 
-export function SearchView({ categories, vendors, hasMore, failed, category, q, page }: Props) {
+export function SearchView({ categories, vendors, facets, hasMore, failed, filters }: Props) {
   const { t } = useTranslation();
-  const filtered = Boolean(category || q);
+  const narrowed = activeFilters(filters) > 0;
 
   return (
-    <div className="page with-aside">
-      <div className="stack">
-        <div className="spread">
-          <h1>{categories.find((c) => c.slug === category)?.name ?? t('web.find.heading')}</h1>
-          {vendors.length > 0 && <p className="small muted">{t('web.find.results', { count: vendors.length })}</p>}
-        </div>
+    <div className="results">
+      <ResultsBar categories={categories} category={null} q={filters.q} />
 
-        {failed ? (
-          <p className="notice notice-error" role="alert">
-            {t('web.oops.loadFailed')}
-          </p>
-        ) : vendors.length === 0 ? (
-          <EmptyState
-            icon="🔍"
-            title={t('search.emptyTitle')}
-            body={t('search.emptyBody')}
-            actions={
-              filtered ? (
-                <Link className="btn" href="/search">
-                  {t('web.find.clear')}
+      <div className="page">
+        <div className="results-row">
+        <FilterSidebar base={BASE} filters={filters} facets={facets} services={{ categories, active: '' }} />
+
+        <div className="results-column">
+          <div className="spread">
+            <h1>{t('web.find.heading')}</h1>
+            {facets && <p className="small muted">{t('search.count', { count: facets.total })}</p>}
+          </div>
+
+          <ActiveFilters base={BASE} filters={filters} />
+          <SortStrip base={BASE} filters={filters} />
+
+          {failed ? (
+            <p className="notice notice-error" role="alert">
+              {t('web.oops.loadFailed')}
+            </p>
+          ) : vendors.length === 0 ? (
+            <EmptyState
+              icon="🔍"
+              title={t('search.emptyTitle')}
+              body={t('search.emptyBody')}
+              actions={
+                narrowed ? (
+                  <Link className="btn" href={filterHref(BASE, NO_FILTERS)}>
+                    {t('search.clearFilters')}
+                  </Link>
+                ) : null
+              }
+            />
+          ) : (
+            <div className="rows">
+              {vendors.map((v, i) => (
+                <VendorRow key={v.id} vendor={v} priority={i < 3} />
+              ))}
+            </div>
+          )}
+
+          {(filters.page > 1 || hasMore) && (
+            <nav className="row" aria-label={t('web.find.more')}>
+              {filters.page > 1 && (
+                <Link className="btn btn-secondary" href={filterHref(BASE, filters, { page: filters.page - 1 })} rel="prev">
+                  ←
                 </Link>
-              ) : null
-            }
-          />
-        ) : (
-          <div className="grid">
-            {vendors.map((v, i) => (
-              <VendorCard key={v.id} vendor={v} priority={i < 4} />
-            ))}
+              )}
+              <span className="small muted">{filters.page}</span>
+              {hasMore && (
+                <Link className="btn btn-secondary" href={filterHref(BASE, filters, { page: filters.page + 1 })} rel="next">
+                  {t('web.find.more')}
+                </Link>
+              )}
+            </nav>
+          )}
           </div>
-        )}
-
-        {(page > 1 || hasMore) && (
-          <nav className="row" aria-label={t('web.find.more')}>
-            {page > 1 && (
-              <Link className="btn btn-secondary" href={href({ category, q, page: page - 1 })} rel="prev">
-                ←
-              </Link>
-            )}
-            <span className="small muted">{page}</span>
-            {hasMore && (
-              <Link className="btn btn-secondary" href={href({ category, q, page: page + 1 })} rel="next">
-                {t('web.find.more')}
-              </Link>
-            )}
-          </nav>
-        )}
+        </div>
       </div>
-
-      <aside className="aside card stack" aria-label={t('web.find.filters')}>
-        <h2>{t('web.find.filters')}</h2>
-        <form className="stack" method="get" action="/search">
-          <label className="field">
-            {t('web.find.query')}
-            <input type="search" name="q" defaultValue={q} placeholder={t('web.find.queryPlaceholder')} />
-          </label>
-          {/* The category chips below set this; keeping it here carries it through a text search. */}
-          {category && <input type="hidden" name="category" value={category} />}
-          <button className="btn" type="submit">
-            {t('web.find.apply')}
-          </button>
-        </form>
-
-        <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0 }}>
-          <legend className="small muted">{t('web.find.category')}</legend>
-          <div className="chips">
-            <Link className={`chip${category ? '' : ' selected'}`} href={href({ q })}>
-              {t('web.find.allCategories')}
-            </Link>
-            {categories.map((c) => (
-              <Link key={c.id} className={`chip${c.slug === category ? ' selected' : ''}`} href={href({ category: c.slug, q })}>
-                {c.name}
-              </Link>
-            ))}
-          </div>
-        </fieldset>
-
-        {filtered && (
-          <Link className="btn btn-secondary btn-small" href="/search">
-            {t('web.find.clear')}
-          </Link>
-        )}
-      </aside>
     </div>
   );
 }

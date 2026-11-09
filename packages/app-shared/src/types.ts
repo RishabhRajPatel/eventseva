@@ -112,6 +112,21 @@ export interface VendorCard {
   /** Only when the search had the venue's lat/lng: estimated road km (nearest 0.5), or null. */
   distanceKm?: number | null;
   serviceRadiusKm?: number | null;
+  /** The opening of the vendor's own description, for lists that have room for a line of it. */
+  about?: string | null;
+}
+
+/** How a vendor list may be ordered. The same words as the app's sort sheet. */
+export type VendorSort = 'recommended' | 'rating' | 'priceLow' | 'name' | 'nearest';
+
+/**
+ * What the current filters match, counted over the whole result rather than the page on screen —
+ * so a number beside a filter is the number of vendors ticking it would really show.
+ */
+export interface VendorFacets {
+  total: number;
+  /** An area's count ignores the area filter itself, the way a facet count must. */
+  areas: { area: string; count: number }[];
 }
 
 export interface LatLng {
