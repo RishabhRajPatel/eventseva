@@ -14,6 +14,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { KNOWN_ERRORS, chooseError } from '../../../../packages/app-shared/src/error-keys.ts';
+import { withErrorCodes } from '../i18n/merge-errors.ts';
 
 const SRC = fileURLToPath(new URL('..', import.meta.url));
 const I18N = fileURLToPath(new URL('../../../../packages/app-shared/src/i18n/', import.meta.url));
@@ -61,6 +63,24 @@ for (const side of ['customer', 'partner'] as const) {
     assert.deepEqual(missing, [], `${missing.length} key(s) would render as a raw key`);
   });
 }
+
+// Every dashboard screen renders an API failure through the shared `errorText()`, which asks for
+// `errors.<CODE>`. The partner bundle keys its errors by its own wording instead, so those lookups
+// all missed and a vendor who asked for a second OTP too quickly was shown `errors.OTP_TOO_SOON`.
+// src/i18n/partner.ts now lays the codes underneath the partner's own strings; this is the guard.
+test('every API error code resolves on the dashboard, in both languages', () => {
+  const codes = [...KNOWN_ERRORS, 'SOMETHING_THE_API_ADDED_LATER'];
+  const missing: string[] = [];
+  for (const lng of ['en', 'hi'] as const) {
+    // The dashboard's own merge, not a re-statement of it: if partner.ts stops merging, this fails.
+    const merged = withErrorCodes(bundle(`partner-${lng}`), bundle(lng));
+    for (const code of codes) {
+      const { key } = chooseError(code, 500);
+      if (!present(merged, key)) missing.push(`${key} (${lng})`);
+    }
+  }
+  assert.deepEqual(missing, [], `${missing.length} code(s) would render as a raw key on a vendor screen`);
+});
 
 test('the scan actually found keys, so a silent zero cannot pass', () => {
   assert.ok(found.customer.size > 100, `only ${found.customer.size} customer keys found`);

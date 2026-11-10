@@ -7,13 +7,20 @@
 // as if it were written for the other.
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import { partnerResources } from '@eventseva/app-shared/src/i18n';
+import { partnerTranslations, translations } from '@eventseva/app-shared/src/i18n';
 import { DEFAULT_LANGUAGE, type Language } from '@eventseva/core';
+import { withErrorCodes } from './merge-errors';
+
+// Why the merge: see merge-errors.ts.
+const resources = {
+  en: { translation: withErrorCodes(partnerTranslations.en, translations.en) },
+  hi: { translation: withErrorCodes(partnerTranslations.hi, translations.hi) },
+} as const;
 
 export function createPartnerI18n(lng: Language) {
   const instance = i18n.createInstance();
   void instance.use(initReactI18next).init({
-    resources: partnerResources,
+    resources,
     lng,
     fallbackLng: DEFAULT_LANGUAGE,
     initAsync: false,
