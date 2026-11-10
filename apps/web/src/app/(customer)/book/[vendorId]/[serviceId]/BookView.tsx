@@ -13,40 +13,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  DAY_OFFSETS,
-  START_TIMES,
-  addDaysTo,
-  answerErrors,
-  asksDuration,
-  carModes,
-  countKind,
-  defaultHours,
-  durationChoices,
-  formProblem,
-  formatClock,
-  istIso,
-  idempotency,
-  offsetDay,
-  rupees,
-  startProblem,
-  toRequest,
-  visibleQuestions,
-  withPlan,
-  type EngineBookingRequest,
-  type EngineForm,
-  type EventSummary,
-  type PayMode,
-  type Place,
-  type PublicEngineService,
-  type Quote,
-  type ServiceDay,
-} from '@eventseva/app-shared';
+import { RowsSkeleton } from '@/components/States';
+import { errorText, DAY_OFFSETS, START_TIMES, addDaysTo, answerErrors, asksDuration, carModes, countKind, defaultHours, durationChoices, formProblem, formatClock, istIso, idempotency, offsetDay, rupees, startProblem, toRequest, visibleQuestions, withPlan, type EngineBookingRequest, type EngineForm, type EventSummary, type PayMode, type Place, type PublicEngineService, type Quote, type ServiceDay } from '@eventseva/app-shared';
 import type { Language } from '@eventseva/core';
 import { AnswerField } from '@/components/AnswerField';
 import { EventPicker } from '@/components/EventPicker';
 import { PlaceField } from '@/components/PlaceField';
-import { ApiError, api, errorMessage } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import { cart } from '@/lib/cart';
 import { useLoggedIn } from '@/lib/use-user';
 
@@ -138,7 +111,7 @@ export function BookView({ vendorId, vendorName, service, lang }: Props) {
           const quote = await api.post<Quote>('/v1/quotes', JSON.parse(requestKey) as EngineBookingRequest);
           if (live) setPriced({ key: requestKey, quote, error: null });
         } catch (e) {
-          if (live) setPriced({ key: requestKey, quote: null, error: errorMessage(e) });
+          if (live) setPriced({ key: requestKey, quote: null, error: errorText(t, e) });
         }
       })();
     }, 400);
@@ -146,7 +119,7 @@ export function BookView({ vendorId, vendorName, service, lang }: Props) {
       live = false;
       clearTimeout(id);
     };
-  }, [requestKey]);
+  }, [requestKey, t]);
 
   // A price belongs to the choices it was asked for. Changing anything makes it stale at once,
   // which is what stops a total from one set of choices being booked with another.
@@ -197,7 +170,7 @@ export function BookView({ vendorId, vendorName, service, lang }: Props) {
         setPriced(null);
         setSendError(e.message);
       } else {
-        setSendError(errorMessage(e));
+        setSendError(errorText(t, e));
       }
       sendingRef.current = false;
       setSending(false);
@@ -413,7 +386,7 @@ export function BookView({ vendorId, vendorName, service, lang }: Props) {
         {!event ? (
           <p className="muted small">{t('web.eventPicker.needed')}</p>
         ) : quoting ? (
-          <p className="muted small">{t('common.loading')}</p>
+          <RowsSkeleton count={2} />
         ) : quote ? (
           <>
             <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: 0, gap: '0.25rem' }}>

@@ -6,9 +6,9 @@ import Link from 'next/link';
 import { EmptyState, RowsSkeleton } from '@/components/States';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime, formatDay, rupees, type Booking } from '@eventseva/app-shared';
+import { errorText, formatDateTime, formatDay, rupees, type Booking } from '@eventseva/app-shared';
 import { BookingStatusBadge } from '@/components/BookingStatusBadge';
-import { api, errorMessage } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useLoggedIn } from '@/lib/use-user';
 
 export function BookingsView() {
@@ -25,13 +25,13 @@ export function BookingsView() {
         const list = await api.get<{ items: Booking[] }>('/v1/bookings');
         if (live) setBookings(list.items);
       } catch (e) {
-        if (live) setError(errorMessage(e));
+        if (live) setError(errorText(t, e));
       }
     })();
     return () => {
       live = false;
     };
-  }, [loggedIn]);
+  }, [loggedIn, t]);
 
   if (loggedIn === false) {
     return (

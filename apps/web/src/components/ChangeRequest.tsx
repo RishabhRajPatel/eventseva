@@ -5,18 +5,8 @@
 // ask for the same new times.
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  EXTEND_HOURS,
-  START_TIMES,
-  extendedEnd,
-  formatClock,
-  formatDateTime,
-  istDayOf,
-  movedTimes,
-  rupees,
-  type BookingChange,
-} from '@eventseva/app-shared';
-import { api, errorMessage } from '@/lib/api';
+import { errorText, EXTEND_HOURS, START_TIMES, extendedEnd, formatClock, formatDateTime, istDayOf, movedTimes, rupees, type BookingChange } from '@eventseva/app-shared';
+import { api } from '@/lib/api';
 
 interface Props {
   bookingId: string;
@@ -63,7 +53,7 @@ export function ChangeRequest({ bookingId, startsAt, endsAt, supported }: Props)
       const created = await api.post<BookingChange>(`/v1/bookings/${bookingId}/changes`, { kind, ...times, reason: reason.trim() || undefined });
       setChanges((list) => [created, ...(list ?? [])]);
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     } finally {
       setBusy(false);
     }
@@ -76,7 +66,7 @@ export function ChangeRequest({ bookingId, startsAt, endsAt, supported }: Props)
       await api.post(`/v1/bookings/${bookingId}/changes/${changeId}/cancel`);
       setChanges((list) => (list ?? []).map((c) => (c.id === changeId ? { ...c, status: 'cancelled' } : c)));
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     } finally {
       setBusy(false);
     }

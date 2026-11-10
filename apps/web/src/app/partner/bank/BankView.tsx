@@ -7,8 +7,9 @@
 // Saving sends it back for checking, so the form says so before the vendor commits.
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { FormSkeleton } from '@/components/States';
+import { errorText } from '@eventseva/app-shared';
 import type { BankAccount } from '@eventseva/app-shared';
-import { errorMessage } from '@/lib/api';
 import { partnerApi } from '@/lib/partner-api';
 import { usePartner } from '@/lib/use-partner';
 
@@ -50,7 +51,7 @@ export function BankView() {
       setConfirm('');
       reload();
     } catch (err) {
-      setProblem(errorMessage(err));
+      setProblem(errorText(t, err));
     } finally {
       setBusy(false);
     }
@@ -61,7 +62,7 @@ export function BankView() {
       <h1>{t('bank.title')}</h1>
       <p className="muted small">{t('bank.note')}</p>
 
-      {loading && <p className="muted">{t('common.loading')}</p>}
+      {loading && <FormSkeleton fields={4} />}
       {error && (
         <p className="notice notice-error" role="alert">
           {error}

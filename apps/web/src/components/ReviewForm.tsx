@@ -4,7 +4,8 @@
 // only once; the page just asks and shows what it says.
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, errorMessage } from '@/lib/api';
+import { errorText } from '@eventseva/app-shared';
+import { api } from '@/lib/api';
 
 export function ReviewForm({ bookingId, vendorName, onDone }: { bookingId: string; vendorName: string; onDone: () => void }) {
   const { t } = useTranslation();
@@ -21,7 +22,7 @@ export function ReviewForm({ bookingId, vendorName, onDone }: { bookingId: strin
       await api.post(`/v1/bookings/${bookingId}/review`, { rating, comment: comment.trim() || undefined });
       onDone();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorText(t, err));
       setBusy(false);
     }
   }

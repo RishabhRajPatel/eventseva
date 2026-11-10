@@ -6,6 +6,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { EmptyState, RowsSkeleton } from '@/components/States';
 import { formatDay, rupees, shiftMonth, todayIst, type CommissionDues, type Earnings } from '@eventseva/app-shared';
 import { usePartner } from '@/lib/use-partner';
 
@@ -62,7 +63,7 @@ export function EarningsView() {
         </div>
       </div>
 
-      {loading && <p className="muted">{t('common.loading')}</p>}
+      {loading && <RowsSkeleton count={4} />}
       {error && (
         <p className="notice notice-error" role="alert">
           {error}
@@ -98,7 +99,7 @@ export function EarningsView() {
           <section className="stack" aria-labelledby="payouts-heading">
             <h2 id="payouts-heading">{t('earnings.payouts')}</h2>
             {data.payouts.length === 0 ? (
-              <p className="muted">{t('earnings.noPayouts')}</p>
+              <EmptyState icon="💸" compact title={t('earnings.noPayouts')} />
             ) : (
               <div className="table-scroll">
                 <table className="data">

@@ -116,6 +116,28 @@ export function GridSkeleton({ count = 6, label }: { count?: number; label?: str
   );
 }
 
+/**
+ * A form that has not arrived yet: label-and-field pairs in the shape of the real thing.
+ *
+ * The bank, business and document screens used to show a bare "Loading…" line, which on a slow
+ * connection reads as an empty page with a word on it. The fields themselves are the better
+ * promise — the vendor can see what is about to be there.
+ */
+export function FormSkeleton({ fields = 4 }: { fields?: number }) {
+  const { t } = useTranslation();
+  return (
+    <div className="stack" role="status" aria-busy="true" aria-label={t('common.loading')}>
+      {Array.from({ length: fields }, (_, i) => (
+        <span key={i} className="stack" style={{ gap: '0.375rem' }}>
+          <Skeleton width="30%" height="0.75rem" />
+          <Skeleton height="2.75rem" radius="var(--radius)" />
+        </span>
+      ))}
+      <Skeleton width="9rem" height="2.75rem" radius="var(--radius)" />
+    </div>
+  );
+}
+
 /** Rows for a table or a list. */
 export function RowsSkeleton({ count = 5 }: { count?: number }) {
   const { t } = useTranslation();

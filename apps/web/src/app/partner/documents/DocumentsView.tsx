@@ -8,8 +8,9 @@
 // without them, which is why the field is here rather than optional.
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { FormSkeleton } from '@/components/States';
+import { errorText } from '@eventseva/app-shared';
 import type { DocType, VendorDocument } from '@eventseva/app-shared';
-import { errorMessage } from '@/lib/api';
 import { partnerApi } from '@/lib/partner-api';
 import { UploadError, uploadForVendor } from '@/lib/upload';
 import { useUploads } from '@/lib/use-uploads';
@@ -56,7 +57,7 @@ export function DocumentsView() {
     });
   }, reload);
 
-  const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : e.code === 'EMPTY_FILE' ? 'upload.empty' : 'upload.failed') : errorMessage(e));
+  const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : e.code === 'EMPTY_FILE' ? 'upload.empty' : 'upload.failed') : errorText(t, e));
 
   return (
     <div className="page page-form stack">
@@ -64,7 +65,7 @@ export function DocumentsView() {
       <p className="muted small">{t('docs.subtitle')}</p>
       <p className="notice notice-info small">{t('docs.privacy')}</p>
 
-      {loading && <p className="muted">{t('common.loading')}</p>}
+      {loading && <FormSkeleton fields={3} />}
       <UploadQueue items={uploads.items} onCancel={uploads.cancel} onRetry={uploads.retry} onDismiss={uploads.dismiss} reason={reason} />
 
       {(problem ?? error) && (

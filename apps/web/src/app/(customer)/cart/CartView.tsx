@@ -7,12 +7,12 @@
 // `expectedTotalPaise`: if a vendor changed a price in between, the server refuses rather than
 // booking a different number, and the customer is shown the new total to accept.
 import Link from 'next/link';
-import { EmptyState } from '@/components/States';
+import { EmptyState, Skeleton } from '@/components/States';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime, idempotency, rupees, type CheckoutResult, type Quote } from '@eventseva/app-shared';
-import { ApiError, api, errorMessage } from '@/lib/api';
+import { errorText, formatDateTime, idempotency, rupees, type CheckoutResult, type Quote } from '@eventseva/app-shared';
+import { ApiError, api } from '@/lib/api';
 import { cart, useCart } from '@/lib/cart';
 import { useLoggedIn } from '@/lib/use-user';
 
@@ -57,14 +57,14 @@ export function CartView() {
       } catch (e) {
         if (live) {
           setQuote(null);
-          setQuoteError(errorMessage(e));
+          setQuoteError(errorText(t, e));
         }
       }
     })();
     return () => {
       live = false;
     };
-  }, [loggedIn, items, bundle?.id, asked]);
+  }, [loggedIn, items, bundle?.id, asked, t]);
 
   // An empty cart has no price, whatever the last answer was.
   const total = items.length ? quote : null;
@@ -96,7 +96,7 @@ export function CartView() {
         const line = items[e.details.itemIndex];
         setSendError(line ? `${line.serviceTitle} (${line.vendorName}): ${e.message}` : e.message);
       } else {
-        setSendError(errorMessage(e));
+        setSendError(errorText(t, e));
       }
       sendingRef.current = false;
       setSending(false);
@@ -172,7 +172,7 @@ export function CartView() {
             {quoteError}
           </p>
         ) : !total ? (
-          <p className="muted small">{t('common.loading')}</p>
+          <Skeleton width="8rem" height="1.25rem" />
         ) : (
           <>
             <div className="spread">

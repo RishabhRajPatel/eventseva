@@ -8,21 +8,7 @@
 // out identical before the server checks either of them. Nothing in this file decides what is
 // allowed; it only draws the form and reports the problem the shared code names.
 import { useTranslation } from 'react-i18next';
-import {
-  EVENT_TYPES,
-  WEEKDAYS,
-  conditionAnswers,
-  newPlan,
-  newPriceRule,
-  newQuestion,
-  removeQuestion,
-  type AvailabilityForm,
-  type EventType,
-  type PlanForm,
-  type PriceRuleForm,
-  type PricingModel,
-  type QuestionForm,
-} from '@eventseva/app-shared';
+import { EVENT_TYPES, WEEKDAYS, conditionAnswers, newPlan, newPriceRule, newQuestion, removeQuestion, type AvailabilityForm, type EventType, type PlanForm, type PriceRuleForm, type PricingModel, type QuestionForm } from '@eventseva/app-shared';
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 

@@ -7,22 +7,8 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  SLOTS,
-  canBlock,
-  formatDay,
-  freeDay,
-  isPastDay,
-  monthGrid,
-  shiftMonth,
-  slotAction,
-  slotsByDay,
-  summarizeDay,
-  todayIst,
-  type CalendarEntry,
-  type Slot,
-} from '@eventseva/app-shared';
-import { errorMessage } from '@/lib/api';
+import { RowsSkeleton } from '@/components/States';
+import { errorText, SLOTS, canBlock, formatDay, freeDay, isPastDay, monthGrid, shiftMonth, slotAction, slotsByDay, summarizeDay, todayIst, type CalendarEntry, type Slot } from '@eventseva/app-shared';
 import { partnerApi } from '@/lib/partner-api';
 import { usePartner } from '@/lib/use-partner';
 
@@ -58,7 +44,7 @@ export function CalendarView() {
       else await partnerApi.delete('/v1/partner/calendar/block', { day, slot });
       reload();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     } finally {
       setBusy(false);
     }
@@ -80,7 +66,7 @@ export function CalendarView() {
           </div>
         </div>
 
-        {loading && <p className="muted">{t('common.loading')}</p>}
+        {loading && <RowsSkeleton count={4} />}
 
         <div className="table-scroll">
           <table className="data" style={{ tableLayout: 'fixed', minWidth: '28rem' }}>

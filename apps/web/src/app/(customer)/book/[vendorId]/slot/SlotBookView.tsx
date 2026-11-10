@@ -11,20 +11,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  COUNTED_UNITS,
-  SLOTS,
-  formatDay,
-  rupees,
-  type Booking,
-  type EventSummary,
-  type Package,
-  type Service,
-  type Slot,
-  type VendorDetail,
-} from '@eventseva/app-shared';
+import { errorText, COUNTED_UNITS, SLOTS, formatDay, rupees, type Booking, type EventSummary, type Package, type Service, type Slot, type VendorDetail } from '@eventseva/app-shared';
 import { EventPicker } from '@/components/EventPicker';
-import { ApiError, api, errorMessage } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import { useLoggedIn } from '@/lib/use-user';
 
 interface Props {
@@ -101,7 +90,7 @@ export function SlotBookView({ vendor, service, vendorPackage }: Props) {
       router.push(`/account/bookings/${booking.id}`);
     } catch (e) {
       // PRICE_CHANGED carries the new total; showing it is better than booking it quietly.
-      setError(e instanceof ApiError ? e.message : errorMessage(e));
+      setError(e instanceof ApiError ? e.message : errorText(t, e));
       setSending(false);
     }
   }

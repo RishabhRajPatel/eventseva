@@ -5,9 +5,10 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatPhone, type Me } from '@eventseva/app-shared';
+import { FormSkeleton } from '@/components/States';
+import { errorText, formatPhone, type Me } from '@eventseva/app-shared';
 import { LANGUAGES, type Language } from '@eventseva/core';
-import { api, errorMessage, logout } from '@/lib/api';
+import { api, logout } from '@/lib/api';
 import { rememberLanguage } from '@/i18n';
 import { useLoggedIn } from '@/lib/use-user';
 
@@ -32,13 +33,13 @@ export function ProfileView() {
           setName(profile.name ?? '');
         }
       } catch (e) {
-        if (live) setError(errorMessage(e));
+        if (live) setError(errorText(t, e));
       }
     })();
     return () => {
       live = false;
     };
-  }, [loggedIn]);
+  }, [loggedIn, t]);
 
   async function save(patch: { name?: string; language?: Language }) {
     setBusy(true);
@@ -54,7 +55,7 @@ export function ProfileView() {
         window.location.reload();
       }
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     } finally {
       setBusy(false);
     }
@@ -82,7 +83,7 @@ export function ProfileView() {
           {error}
         </p>
       )}
-      {!me && !error && <p className="muted">{t('common.loading')}</p>}
+      {!me && !error && <FormSkeleton fields={3} />}
 
       {me && (
         <>

@@ -10,20 +10,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  answerLines,
-  checkPrice,
-  formatDateTime,
-  formatDay,
-  isCancellable,
-  rupees,
-  todayIst,
-  vendorPayout,
-  type Booking,
-  type BookingChange,
-} from '@eventseva/app-shared';
+import { RowsSkeleton } from '@/components/States';
+import { errorText, answerLines, checkPrice, formatDateTime, formatDay, isCancellable, rupees, todayIst, vendorPayout, type Booking, type BookingChange } from '@eventseva/app-shared';
 import type { Language } from '@eventseva/core';
-import { errorMessage } from '@/lib/api';
 import { partnerApi } from '@/lib/partner-api';
 import { usePartner } from '@/lib/use-partner';
 
@@ -54,7 +43,7 @@ function AcceptPanel({ booking, onDone }: { booking: Booking; onDone: () => void
       await partnerApi.post(`/v1/partner/bookings/${booking.id}/accept`, body);
       onDone();
     } catch (e) {
-      setError(e instanceof Error && !('status' in e) ? e.message : errorMessage(e));
+      setError(e instanceof Error && !('status' in e) ? e.message : errorText(t, e));
       setBusy(false);
     }
   }
@@ -136,7 +125,7 @@ function ReasonPanel({ title, body, confirm, onSend }: { title: string; body: st
           setBusy(true);
           setError(null);
           void onSend(reason.trim()).catch((e: unknown) => {
-            setError(errorMessage(e));
+            setError(errorText(t, e));
             setBusy(false);
           });
         }}
@@ -230,7 +219,12 @@ export function PartnerBookingDetail({ bookingId }: { bookingId: string }) {
   const [panel, setPanel] = useState<'decline' | 'cancel' | null>(null);
   const [progressBusy, setProgressBusy] = useState(false);
 
-  if (loading) return <div className="page"><p className="muted">{t('common.loading')}</p></div>;
+  if (loading)
+    return (
+      <div className="page">
+        <RowsSkeleton count={3} />
+      </div>
+    );
   if (error || !booking) {
     return (
       <div className="page">

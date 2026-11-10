@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { I18nextProvider, useTranslation } from 'react-i18next';
+import { RowsSkeleton } from '@/components/States';
 import { resourceKinds, type ServiceSetup } from '@eventseva/app-shared';
 import type { Language } from '@eventseva/core';
 import { OfflineBanner } from '@/components/OfflineBanner';
@@ -127,7 +128,7 @@ function Inner({ vendor: fromServer, children }: { vendor: PublicUser | null; ch
           </div>
         ) : (
           <div className="page">
-            <p className="muted">{t('common.loading')}</p>
+            <RowsSkeleton count={3} />
           </div>
         )}
       </main>

@@ -12,8 +12,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EmptyState, RowsSkeleton } from '@/components/States';
-import { formatDateTime, type ApiClient, type AppNotification } from '@eventseva/app-shared';
-import { errorMessage } from '@/lib/api';
+import { errorText, formatDateTime, type ApiClient, type AppNotification } from '@eventseva/app-shared';
 
 interface Feed {
   items: AppNotification[];
@@ -40,11 +39,11 @@ export function NotificationFeed({ side }: { side: NotificationSide }) {
     side.client
       .get<Feed>('/v1/notifications')
       .then((r) => live && setFeed(r))
-      .catch((e: unknown) => live && setError(errorMessage(e)));
+      .catch((e: unknown) => live && setError(errorText(t, e)));
     return () => {
       live = false;
     };
-  }, [side]);
+  }, [side, t]);
 
   async function markRead(ids?: number[]) {
     setBusy(true);
@@ -52,7 +51,7 @@ export function NotificationFeed({ side }: { side: NotificationSide }) {
       await side.client.post('/v1/notifications/read', ids ? { ids } : {});
       await load();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     } finally {
       setBusy(false);
     }

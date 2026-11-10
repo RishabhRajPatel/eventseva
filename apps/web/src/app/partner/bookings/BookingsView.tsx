@@ -7,6 +7,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
+import { EmptyState, RowsSkeleton } from '@/components/States';
 import { SEGMENTS, formatDay, groupBookings, remaining, rupees, type Booking, type Segment } from '@eventseva/app-shared';
 import { usePartner } from '@/lib/use-partner';
 
@@ -48,7 +49,7 @@ export function BookingsView() {
         ))}
       </nav>
 
-      {loading && <p className="muted">{t('common.loading')}</p>}
+      {loading && <RowsSkeleton count={4} />}
       {error && (
         <p className="notice notice-error" role="alert">
           {error}
@@ -56,10 +57,11 @@ export function BookingsView() {
       )}
 
       {!loading && list.length === 0 && (
-        <div className="card stack">
-          <h2>{t(`requests.empty.${show}.title` as 'requests.empty.new.title')}</h2>
-          <p className="muted">{t(`requests.empty.${show}.body` as 'requests.empty.new.body')}</p>
-        </div>
+        <EmptyState
+          icon={show === 'new' ? '📥' : '📋'}
+          title={t(`requests.empty.${show}.title` as 'requests.empty.new.title')}
+          body={t(`requests.empty.${show}.body` as 'requests.empty.new.body')}
+        />
       )}
 
       <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: 0 }}>

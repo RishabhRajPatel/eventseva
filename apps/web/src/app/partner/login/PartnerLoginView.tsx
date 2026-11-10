@@ -7,8 +7,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { maskedPhone, tenDigits } from '@eventseva/app-shared';
-import { errorMessage } from '@/lib/api';
+import { errorText, maskedPhone, tenDigits } from '@eventseva/app-shared';
 import { useHydrated } from '@/lib/use-user';
 import { safePartnerNext } from '@/lib/next-url';
 import { partnerApi } from '@/lib/partner-api';
@@ -47,7 +46,7 @@ export function PartnerLoginView() {
       setSentTo(digits);
       setResendIn(res.resendAfterSec);
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     } finally {
       setBusy(false);
     }

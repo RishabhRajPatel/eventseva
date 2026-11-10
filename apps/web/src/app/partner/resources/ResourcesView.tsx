@@ -12,23 +12,10 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  DOC_TYPES,
-  bookable,
-  fieldErrors,
-  initialValues,
-  missingDocs,
-  noHireMode,
-  resourceKinds,
-  toValues,
-  type FieldValues,
-  type ResourceKind,
-  type ServiceSetup,
-  type VendorResource,
-} from '@eventseva/app-shared';
+import { EmptyState, RowsSkeleton } from '@/components/States';
+import { errorText, DOC_TYPES, bookable, fieldErrors, initialValues, missingDocs, noHireMode, resourceKinds, toValues, type FieldValues, type ResourceKind, type ServiceSetup, type VendorResource } from '@eventseva/app-shared';
 import type { Language } from '@eventseva/core';
 import { VendorField } from '@/components/partner/VendorField';
-import { errorMessage } from '@/lib/api';
 import { partnerApi } from '@/lib/partner-api';
 import { UploadError, uploadForVendor } from '@/lib/upload';
 import { useUploads } from '@/lib/use-uploads';
@@ -66,7 +53,7 @@ export function ResourcesView() {
       <h1>{t('web.resources.title')}</h1>
       <p className="muted small">{t('web.resources.subtitle')}</p>
 
-      {(setup.loading || list.loading) && <p className="muted">{t('common.loading')}</p>}
+      {(setup.loading || list.loading) && <RowsSkeleton count={3} />}
       {problem && (
         <p className="notice notice-error" role="alert">
           {problem}
@@ -95,7 +82,7 @@ export function ResourcesView() {
               <ResourceForm setup={setup.data} lang={lang} kind={kind} resource={null} onDone={saved} onCancel={() => setAdding(null)} />
             )}
 
-            {!mine.length && adding !== kind && <p className="muted small">{t('web.resources.noneYet')}</p>}
+            {!mine.length && adding !== kind && <EmptyState icon="📦" compact title={t('web.resources.noneYet')} />}
 
             {mine.map((r) =>
               editing === r.id && setup.data ? (
@@ -194,7 +181,7 @@ function ResourceForm({
       else await partnerApi.post('/v1/partner/resources', body);
       onDone();
     } catch (err) {
-      setProblem(errorMessage(err));
+      setProblem(errorText(t, err));
     } finally {
       setBusy(false);
     }
@@ -208,7 +195,7 @@ function ResourceForm({
       await partnerApi.delete(`/v1/partner/resources/${resource.id}`);
       onDone();
     } catch (err) {
-      setProblem(errorMessage(err));
+      setProblem(errorText(t, err));
     } finally {
       setBusy(false);
     }
@@ -315,7 +302,7 @@ function Papers({ resource: r, onChange }: { resource: VendorResource; onChange:
     });
   }, onChange);
 
-  const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : e.code === 'EMPTY_FILE' ? 'upload.empty' : 'upload.failed') : errorMessage(e));
+  const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : e.code === 'EMPTY_FILE' ? 'upload.empty' : 'upload.failed') : errorText(t, e));
 
   return (
     <section className="stack" style={{ gap: '0.5rem' }}>

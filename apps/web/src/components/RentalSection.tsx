@@ -11,8 +11,8 @@
 // is exactly the sort of thing a customer sits down to do.
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime, rupees, type Booking, type RentalCharge, type RentalView } from '@eventseva/app-shared';
-import { api, errorMessage, paymentsMode } from '@/lib/api';
+import { errorText, formatDateTime, rupees, type Booking, type RentalCharge, type RentalView } from '@eventseva/app-shared';
+import { api, paymentsMode } from '@/lib/api';
 import { PaymentCancelled, payWithRazorpay } from '@/lib/razorpay';
 import { readUser } from '@/lib/user-cookie';
 import type { PaymentOrder } from '@eventseva/app-shared';
@@ -73,7 +73,7 @@ export function RentalSection({ booking, onChange }: { booking: Booking; onChang
       await load();
       onChange();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     } finally {
       setBusy(false);
     }
@@ -95,7 +95,7 @@ export function RentalSection({ booking, onChange }: { booking: Booking; onChang
       await load();
       onChange();
     } catch (e) {
-      if (!(e instanceof PaymentCancelled)) setError(errorMessage(e));
+      if (!(e instanceof PaymentCancelled)) setError(errorText(t, e));
     } finally {
       setBusy(false);
     }

@@ -4,8 +4,8 @@
 // bookings. This picks the event, or makes one — the same shape the app's "Add event" screen sends.
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EVENT_TYPES, formatDay, todayIst, type City, type EventSummary, type EventType } from '@eventseva/app-shared';
-import { api, errorMessage } from '@/lib/api';
+import { errorText, EVENT_TYPES, formatDay, todayIst, type City, type EventSummary, type EventType } from '@eventseva/app-shared';
+import { api } from '@/lib/api';
 
 /** The platform refuses a date more than two years out; the form stops before the server has to. */
 const lastBookableDay = () => {
@@ -36,7 +36,7 @@ export function EventPicker({ value, onChange }: { value: EventSummary | null; o
         if (!value && list.items.length === 1) onChange(list.items[0]);
         if (!list.items.length) setCreating(true);
       } catch (e) {
-        if (live) setError(errorMessage(e));
+        if (live) setError(errorText(t, e));
       }
     })();
     return () => {
@@ -62,7 +62,7 @@ export function EventPicker({ value, onChange }: { value: EventSummary | null; o
       onChange(created);
       setCreating(false);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorText(t, err));
     } finally {
       setBusy(false);
     }

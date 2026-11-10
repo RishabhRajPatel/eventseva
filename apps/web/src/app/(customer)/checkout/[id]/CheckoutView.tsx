@@ -10,9 +10,10 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime, rupees, type CheckoutPaymentOrder, type CheckoutView as Checkout } from '@eventseva/app-shared';
+import { RowsSkeleton } from '@/components/States';
+import { errorText, formatDateTime, rupees, type CheckoutPaymentOrder, type CheckoutView as Checkout } from '@eventseva/app-shared';
 import { BookingStatusBadge } from '@/components/BookingStatusBadge';
-import { api, errorMessage, paymentsMode } from '@/lib/api';
+import { api, paymentsMode } from '@/lib/api';
 import { PaymentCancelled, payWithRazorpay } from '@/lib/razorpay';
 import { readUser } from '@/lib/user-cookie';
 
@@ -33,9 +34,9 @@ export function CheckoutView({ checkoutId }: { checkoutId: string }) {
       setCheckout(view);
       setError(null);
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     }
-  }, [checkoutId]);
+  }, [checkoutId, t]);
 
   // Loaded once, and again on a timer while a vendor has still not answered — they may accept from
   // their phone while this tab is open.
@@ -75,7 +76,7 @@ export function CheckoutView({ checkoutId }: { checkoutId: string }) {
       // Only the server's verification confirms anything; this reply is just evidence for it.
       setCheckout(await api.post<Checkout>(`/v1/checkouts/${checkoutId}/pay/verify`, result));
     } catch (e) {
-      if (!(e instanceof PaymentCancelled)) setPayError(errorMessage(e));
+      if (!(e instanceof PaymentCancelled)) setPayError(errorText(t, e));
       await load();
     } finally {
       payingRef.current = false;
@@ -92,7 +93,7 @@ export function CheckoutView({ checkoutId }: { checkoutId: string }) {
     try {
       setCheckout(await api.post<Checkout>(`/v1/checkouts/${checkoutId}/pay/dev`));
     } catch (e) {
-      setPayError(errorMessage(e));
+      setPayError(errorText(t, e));
     } finally {
       payingRef.current = false;
       setPaying(false);
@@ -111,7 +112,7 @@ export function CheckoutView({ checkoutId }: { checkoutId: string }) {
   if (!checkout) {
     return (
       <div className="page">
-        <p className="muted">{t('common.loading')}</p>
+        <RowsSkeleton count={3} />
       </div>
     );
   }

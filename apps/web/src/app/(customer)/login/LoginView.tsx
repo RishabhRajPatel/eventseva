@@ -6,8 +6,8 @@
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { maskedPhone, tenDigits } from '@eventseva/app-shared';
-import { api, errorMessage } from '@/lib/api';
+import { errorText, maskedPhone, tenDigits } from '@eventseva/app-shared';
+import { api } from '@/lib/api';
 import { safeNext } from '@/lib/next-url';
 import { useHydrated } from '@/lib/use-user';
 
@@ -46,7 +46,7 @@ export function LoginView() {
       setSentTo(digits);
       setResendIn(res.resendAfterSec);
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     } finally {
       setBusy(false);
     }

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { EmptyState } from '@/components/States';
 import { rupees, type CuratedPackage } from '@eventseva/app-shared';
 
 export function PackagesView({ packages, failed }: { packages: CuratedPackage[]; failed: boolean }) {
@@ -26,13 +27,16 @@ export function PackagesView({ packages, failed }: { packages: CuratedPackage[];
   if (!packages.length) {
     return (
       <div className="page">
-        <div className="card stack">
-          <h1>{t('packages.emptyTitle')}</h1>
-          <p className="muted">{t('packages.emptyBody')}</p>
-          <Link className="btn" href="/search">
-            {t('packages.browse')}
-          </Link>
-        </div>
+        <EmptyState
+          icon="🎁"
+          title={t('packages.emptyTitle')}
+          body={t('packages.emptyBody')}
+          actions={
+            <Link className="btn" href="/search">
+              {t('packages.browse')}
+            </Link>
+          }
+        />
       </div>
     );
   }

@@ -27,6 +27,23 @@ const PANEL_URL = (process.env.NEXT_PUBLIC_PANEL_URL ?? '').replace(/\/$/, '');
  * `process.env.NEXT_PUBLIC_*` must be read as whole literals: Next replaces them at build time and
  * cannot see through a computed key.
  */
+/**
+ * A configured value is not automatically a usable one: a half-filled `.env` leaves behind things
+ * like `example.invalid` or a bare handle, and either would ship as a link that goes nowhere.
+ * Only an http(s) URL on a real host counts.
+ */
+function usable(url: string | undefined): url is string {
+  if (!url?.trim()) return false;
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol !== 'https:' && protocol !== 'http:') return false;
+    // Reserved names that can never resolve (RFC 2606/6761), and the obvious stand-ins.
+    return !/(^|\.)(invalid|example|test|localhost)(\.|$)/i.test(hostname);
+  } catch {
+    return false;
+  }
+}
+
 const SOCIAL: Array<{ label: string; glyph: string; url?: string }> = [
   { label: 'Instagram', glyph: '◉', url: process.env.NEXT_PUBLIC_SOCIAL_INSTAGRAM },
   { label: 'Facebook', glyph: 'f', url: process.env.NEXT_PUBLIC_SOCIAL_FACEBOOK },
@@ -80,9 +97,9 @@ export function SiteFooter({ year }: { year: number }) {
             <Link href="/partner/login">{t('web.footer.listBusiness')}</Link>
           </Column>
 
-          {SOCIAL.some((s) => s.url) && (
+          {SOCIAL.some((s) => usable(s.url)) && (
             <Column heading={t('web.footer.socialHeading')}>
-              {SOCIAL.filter((s) => s.url).map((s) => (
+              {SOCIAL.filter((s) => usable(s.url)).map((s) => (
                 <a key={s.label} href={s.url} target="_blank" rel="noopener noreferrer me" className="footer-social">
                   <span className="footer-social-icon" aria-hidden="true">
                     {s.glyph}

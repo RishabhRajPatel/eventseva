@@ -414,7 +414,8 @@ textarea:disabled {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  min-height: 2.5rem;
+  /* 44px, not 40: a chip is a filter a thumb taps (WCAG 2.5.5, docs/UX.md §3). */
+  min-height: 2.75rem;
   padding: 0 0.875rem;
   border-radius: var(--radius-pill);
   /* 1.5px: docs/UX.md §2. Lavender is too faint for the edge of a control. */
@@ -744,7 +745,8 @@ textarea:disabled {
    Enabled only when there is somewhere to scroll to — see SortStrip.tsx. */
 .sorts-arrow {
   flex: 0 0 auto;
-  width: 2.5rem;
+  /* Same 44px floor as the chips it scrolls. */
+  width: 2.75rem;
   align-self: stretch;
   display: inline-flex;
   align-items: center;
@@ -1441,10 +1443,24 @@ textarea:disabled {
 .footer-col a {
   color: var(--muted);
   text-decoration: none;
-  /* A thumb-sized target, like the header's. */
   min-height: 1.75rem;
   display: inline-flex;
   align-items: center;
+}
+/*
+ * Thirteen stacked links a thumb has to hit one of: 1.75rem is 28px, which clears WCAG 2.5.8 but
+ * not the 44px of 2.5.5 or the 48dp docs/UX.md §3 asks for. A touch pointer, or a viewport narrow
+ * enough that the columns have stacked, gets the full target; a mouse keeps the compact column,
+ * where a 5px miss costs nothing.
+ */
+@media (pointer: coarse), (max-width: 48rem) {
+  .footer-col a,
+  .footer-bottom a {
+    min-height: 2.75rem;
+    /* min-height does nothing to an inline box, and the legal links are inline. */
+    display: inline-flex;
+    align-items: center;
+  }
 }
 .footer-col a:hover {
   color: var(--royal);

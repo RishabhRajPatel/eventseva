@@ -16,8 +16,8 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime, type ApiClient, type Conversation, type Message } from '@eventseva/app-shared';
-import { errorMessage } from '@/lib/api';
+import { EmptyState, RowsSkeleton } from '@/components/States';
+import { errorText, formatDateTime, type ApiClient, type Conversation, type Message } from '@eventseva/app-shared';
 
 /** How often an open chat asks for new messages, as in the apps. */
 const POLL_MS = 5000;
@@ -42,11 +42,11 @@ export function ConversationList({ side }: { side: ChatSide }) {
     void side.client
       .get<{ items: Conversation[] }>('/v1/conversations')
       .then((r) => live && setItems(r.items))
-      .catch((e) => live && setError(errorMessage(e)));
+      .catch((e) => live && setError(errorText(t, e)));
     return () => {
       live = false;
     };
-  }, [side]);
+  }, [side, t]);
 
   if (error) {
     return (
@@ -55,14 +55,9 @@ export function ConversationList({ side }: { side: ChatSide }) {
       </p>
     );
   }
-  if (!items) return <p className="muted">{t('common.loading')}</p>;
+  if (!items) return <RowsSkeleton count={3} />;
   if (!items.length) {
-    return (
-      <div className="card stack">
-        <h2>{t('chat.emptyTitle')}</h2>
-        <p className="muted small">{t('chat.emptyBody')}</p>
-      </div>
-    );
+    return <EmptyState icon="💬" compact title={t('chat.emptyTitle')} body={t('chat.emptyBody')} />;
   }
 
   return (
@@ -106,7 +101,7 @@ export function ChatThread({ side, conversationId, title }: { side: ChatSide; co
     const tick = () => {
       void load().catch((e) => {
         // A poll that fails is not worth a banner; the next one in five seconds may well work.
-        if (live && messages === null) setError(errorMessage(e));
+        if (live && messages === null) setError(errorText(t, e));
       });
     };
     tick();
@@ -134,7 +129,7 @@ export function ChatThread({ side, conversationId, title }: { side: ChatSide; co
       setText('');
       await load();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorText(t, err));
     } finally {
       setSending(false);
     }

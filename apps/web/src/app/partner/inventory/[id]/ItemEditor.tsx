@@ -10,18 +10,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  checkPrice,
-  formatDateTime,
-  paiseToRupeesInput,
-  type InventoryItem,
-  type ItemCategory,
-  type ItemCondition,
-  type ItemQuality,
-  type RentPer,
-  type StockMovement,
-} from '@eventseva/app-shared';
-import { ApiError, errorMessage } from '@/lib/api';
+import { FormSkeleton } from '@/components/States';
+import { errorText, checkPrice, formatDateTime, paiseToRupeesInput, type InventoryItem, type ItemCategory, type ItemCondition, type ItemQuality, type RentPer, type StockMovement } from '@eventseva/app-shared';
+import { ApiError } from '@/lib/api';
 import { partnerApi } from '@/lib/partner-api';
 import { usePartner } from '@/lib/use-partner';
 import { useSeededForm } from '@/lib/use-seeded-form';
@@ -119,7 +110,7 @@ export function ItemEditor({ itemId }: { itemId: string | null }) {
     item ? formOf(item) : blank(categories!.items[0].id),
   );
 
-  if (loading && !form) return <div className="page"><p className="muted">{t('common.loading')}</p></div>;
+  if (loading && !form) return <div className="page"><FormSkeleton fields={5} /></div>;
   if (!form) return null;
 
   const set = (patch: Partial<Form>) => setForm((f) => (f ? { ...f, ...patch } : f));
@@ -162,7 +153,7 @@ export function ItemEditor({ itemId }: { itemId: string | null }) {
     } catch (e) {
       // The server knows what bookings are holding; it says the lowest stock it will accept.
       if (e instanceof ApiError && e.code === 'STOCK_COMMITTED') setError(`${e.message} (${String(e.details.minTotalQty ?? '')})`);
-      else setError(e instanceof Error && !('status' in e) ? e.message : errorMessage(e));
+      else setError(e instanceof Error && !('status' in e) ? e.message : errorText(t, e));
       setBusy(false);
     }
   }
@@ -176,7 +167,7 @@ export function ItemEditor({ itemId }: { itemId: string | null }) {
       router.refresh();
       if (res.result === 'archived') window.alert(t('inventory.deleteBodyKept'));
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
       setBusy(false);
     }
   }

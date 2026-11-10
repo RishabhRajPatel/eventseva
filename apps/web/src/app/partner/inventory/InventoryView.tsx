@@ -6,6 +6,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { EmptyState, RowsSkeleton } from '@/components/States';
 import { rupees, type InventoryItem, type ItemCategory } from '@eventseva/app-shared';
 import { usePartner } from '@/lib/use-partner';
 
@@ -54,17 +55,20 @@ export function InventoryView() {
         </label>
       </form>
 
-      {loading && <p className="muted">{t('common.loading')}</p>}
+      {loading && <RowsSkeleton count={4} />}
       {error && (
         <p className="notice notice-error" role="alert">
           {error}
         </p>
       )}
+      {/* A search that found nothing is a different situation from an empty stock list, and says so. */}
       {!loading && items.length === 0 && (
-        <div className="card stack">
-          <h2>{q.trim() || categoryId ? t('inventory.emptySearch') : t('inventory.emptyTitle')}</h2>
-          {!q.trim() && !categoryId && <p className="muted">{t('inventory.emptyBody')}</p>}
-        </div>
+        <EmptyState
+          icon={q.trim() || categoryId ? '🔍' : '📦'}
+          compact
+          title={q.trim() || categoryId ? t('inventory.emptySearch') : t('inventory.emptyTitle')}
+          body={!q.trim() && !categoryId ? t('inventory.emptyBody') : undefined}
+        />
       )}
 
       <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: 0 }}>

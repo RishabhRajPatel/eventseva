@@ -5,6 +5,7 @@
 // two never disagree about how many requests are waiting.
 import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
+import { EmptyState, GridSkeleton } from '@/components/States';
 import { formatDay, rupees, type PartnerDashboard } from '@eventseva/app-shared';
 import { usePartner } from '@/lib/use-partner';
 
@@ -33,7 +34,12 @@ export function DashboardView() {
   const { t } = useTranslation();
   const { data, error, loading } = usePartner<PartnerDashboard>('/v1/partner/dashboard');
 
-  if (loading) return <div className="page"><p className="muted">{t('common.loading')}</p></div>;
+  if (loading)
+    return (
+      <div className="page">
+        <GridSkeleton count={4} label={t('tabs.home')} />
+      </div>
+    );
   if (error) {
     return (
       <div className="page">
@@ -70,7 +76,7 @@ export function DashboardView() {
       <section className="stack" aria-labelledby="upcoming-heading">
         <h2 id="upcoming-heading">{t('home.upcoming')}</h2>
         {data.upcoming.length === 0 ? (
-          <p className="muted">{t('home.noUpcoming')}</p>
+          <EmptyState icon="📅" compact title={t('home.noUpcoming')} />
         ) : (
           <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
             {data.upcoming.map((b) => (

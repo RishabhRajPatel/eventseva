@@ -6,8 +6,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { COUNTED_UNITS, checkPrice, paiseToRupeesInput, rupees, type OwnVendor, type PricingUnit } from '@eventseva/app-shared';
-import { errorMessage } from '@/lib/api';
+import { FormSkeleton } from '@/components/States';
+import { errorText, COUNTED_UNITS, checkPrice, paiseToRupeesInput, rupees, type OwnVendor, type PricingUnit } from '@eventseva/app-shared';
 import { partnerApi } from '@/lib/partner-api';
 import { usePartner } from '@/lib/use-partner';
 import { useSeededForm } from '@/lib/use-seeded-form';
@@ -47,7 +47,7 @@ export function SlotServiceEditor({ serviceId }: { serviceId: string | null }) {
         { title: '', description: '', price: '', unit: vendor!.category.slug === 'catering' ? 'per_plate' : 'per_event', minGuests: '', maxGuests: '' },
   );
 
-  if (loading && !form) return <div className="page"><p className="muted">{t('common.loading')}</p></div>;
+  if (loading && !form) return <div className="page"><FormSkeleton fields={5} /></div>;
   if (!form) return null;
 
   const set = (patch: Partial<Form>) => setForm((f) => (f ? { ...f, ...patch } : f));
@@ -74,7 +74,7 @@ export function SlotServiceEditor({ serviceId }: { serviceId: string | null }) {
       router.push('/partner/services');
       router.refresh();
     } catch (e) {
-      setError(e instanceof Error && !('status' in e) ? e.message : errorMessage(e));
+      setError(e instanceof Error && !('status' in e) ? e.message : errorText(t, e));
       setBusy(false);
     }
   }
@@ -87,7 +87,7 @@ export function SlotServiceEditor({ serviceId }: { serviceId: string | null }) {
       router.push('/partner/services');
       router.refresh();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
       setBusy(false);
     }
   }

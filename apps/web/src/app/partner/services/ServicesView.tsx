@@ -6,6 +6,7 @@
 // categories is written down here — an admin can add one tomorrow.
 import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
+import { EmptyState, RowsSkeleton } from '@/components/States';
 import { rupees, type EngineService, type OwnVendor, type ServiceSetup } from '@eventseva/app-shared';
 import { usePartner } from '@/lib/use-partner';
 
@@ -13,7 +14,8 @@ function EngineServices() {
   const { t } = useTranslation();
   const { data, error, loading } = usePartner<{ items: EngineService[] }>('/v1/partner/engine-services');
 
-  if (loading) return <p className="muted">{t('common.loading')}</p>;
+  // Rows the shape of the service rows that replace them, so the page does not jump.
+  if (loading) return <RowsSkeleton count={3} />;
   if (error) return <p className="notice notice-error" role="alert">{error}</p>;
 
   const items = data?.items ?? [];
@@ -26,7 +28,16 @@ function EngineServices() {
         </Link>
       </div>
       {items.length === 0 ? (
-        <p className="muted">{t('engine.servicesEmpty')}</p>
+        <EmptyState
+          icon="🛠️"
+          compact
+          title={t('engine.servicesEmpty')}
+          actions={
+            <Link className="btn" href="/partner/services/new">
+              {t('engine.addService')}
+            </Link>
+          }
+        />
       ) : (
         <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
           {items.map((s) => (
@@ -113,7 +124,8 @@ export function ServicesView() {
   const { data: setup, error, loading } = usePartner<ServiceSetup>('/v1/partner/service-setup');
   const { data: vendor } = usePartner<OwnVendor>('/v1/partner/vendor');
 
-  if (loading) return <div className="page"><p className="muted">{t('common.loading')}</p></div>;
+  // This gate fires before the inner list's, so it is the one a vendor actually sees first.
+  if (loading) return <div className="page"><RowsSkeleton count={3} /></div>;
   if (error) {
     return (
       <div className="page">

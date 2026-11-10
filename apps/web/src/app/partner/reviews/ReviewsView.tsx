@@ -5,8 +5,8 @@
 // posting on a single tap.
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDay, type Review } from '@eventseva/app-shared';
-import { errorMessage } from '@/lib/api';
+import { EmptyState, RowsSkeleton } from '@/components/States';
+import { errorText, formatDay, type Review } from '@eventseva/app-shared';
 import { partnerApi } from '@/lib/partner-api';
 import { usePartner } from '@/lib/use-partner';
 
@@ -26,7 +26,7 @@ function ReplyForm({ review, onDone }: { review: Review; onDone: () => void }) {
         void partnerApi
           .post(`/v1/partner/reviews/${review.id}/reply`, { reply: reply.trim() })
           .then(onDone)
-          .catch((err: unknown) => setError(errorMessage(err)))
+          .catch((err: unknown) => setError(errorText(t, err)))
           .finally(() => setBusy(false));
       }}
     >
@@ -57,17 +57,14 @@ export function ReviewsView() {
     <div className="page stack">
       <h1>{t('reviews.title')}</h1>
 
-      {loading && <p className="muted">{t('common.loading')}</p>}
+      {loading && <RowsSkeleton count={3} />}
       {error && (
         <p className="notice notice-error" role="alert">
           {error}
         </p>
       )}
       {!loading && items.length === 0 && (
-        <div className="card stack">
-          <h2>{t('reviews.emptyTitle')}</h2>
-          <p className="muted">{t('reviews.emptyBody')}</p>
-        </div>
+        <EmptyState icon="⭐" compact title={t('reviews.emptyTitle')} body={t('reviews.emptyBody')} />
       )}
 
       <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: 0 }}>

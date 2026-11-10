@@ -6,8 +6,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { checkPrice, paiseToRupeesInput, rupees, type OwnVendor } from '@eventseva/app-shared';
-import { errorMessage } from '@/lib/api';
+import { FormSkeleton } from '@/components/States';
+import { errorText, checkPrice, paiseToRupeesInput, rupees, type OwnVendor } from '@eventseva/app-shared';
 import { partnerApi } from '@/lib/partner-api';
 import { usePartner } from '@/lib/use-partner';
 import { useSeededForm } from '@/lib/use-seeded-form';
@@ -30,7 +30,7 @@ export function PackageEditor({ packageId }: { packageId: string | null }) {
       : { title: '', price: '', items: '' },
   );
 
-  if (loading && !form) return <div className="page"><p className="muted">{t('common.loading')}</p></div>;
+  if (loading && !form) return <div className="page"><FormSkeleton fields={4} /></div>;
   if (!form) return null;
 
   // One line per thing included; blank lines are just spacing while typing.
@@ -51,7 +51,7 @@ export function PackageEditor({ packageId }: { packageId: string | null }) {
       router.push('/partner/services');
       router.refresh();
     } catch (e) {
-      setError(e instanceof Error && !('status' in e) ? e.message : errorMessage(e));
+      setError(e instanceof Error && !('status' in e) ? e.message : errorText(t, e));
       setBusy(false);
     }
   }
@@ -64,7 +64,7 @@ export function PackageEditor({ packageId }: { packageId: string | null }) {
       router.push('/partner/services');
       router.refresh();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
       setBusy(false);
     }
   }

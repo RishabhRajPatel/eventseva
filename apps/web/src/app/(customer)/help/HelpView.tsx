@@ -4,7 +4,8 @@
 // app uses, so a ticket raised here appears in the same queue the support team already works from.
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, errorMessage, supportEmail } from '@/lib/api';
+import { errorText } from '@eventseva/app-shared';
+import { api, supportEmail } from '@/lib/api';
 import { useLoggedIn } from '@/lib/use-user';
 
 export function HelpView() {
@@ -26,7 +27,7 @@ export function HelpView() {
       setSubject('');
       setDetails('');
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorText(t, err));
       setState('idle');
     }
   }

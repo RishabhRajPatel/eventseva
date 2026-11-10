@@ -9,8 +9,9 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { FormSkeleton } from '@/components/States';
+import { errorText } from '@eventseva/app-shared';
 import type { Category, City, OwnVendor } from '@eventseva/app-shared';
-import { errorMessage } from '@/lib/api';
 import { partnerApi } from '@/lib/partner-api';
 import { usePartner } from '@/lib/use-partner';
 import { useSeededForm } from '@/lib/use-seeded-form';
@@ -99,7 +100,7 @@ export function BusinessView() {
       // refreshes; a reload here is enough for this tab to show the new state.
       if (!exists) window.location.reload();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     } finally {
       setBusy(false);
     }
@@ -112,12 +113,12 @@ export function BusinessView() {
       await partnerApi.post('/v1/partner/vendor/submit');
       window.location.reload();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
       setBusy(false);
     }
   }
 
-  if (loading && !form) return <div className="page"><p className="muted">{t('common.loading')}</p></div>;
+  if (loading && !form) return <div className="page"><FormSkeleton fields={5} /></div>;
   if (!form) return null;
 
   const missing = vendor?.missingForReview ?? [];

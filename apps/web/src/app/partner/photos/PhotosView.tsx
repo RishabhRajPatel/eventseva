@@ -8,9 +8,10 @@
 // standing between a new vendor and being submitted for verification, which is why it is here.
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { EmptyState, GridSkeleton } from '@/components/States';
+import { errorText } from '@eventseva/app-shared';
 import type { Media } from '@eventseva/app-shared';
 import { Photo } from '@/components/Photo';
-import { errorMessage } from '@/lib/api';
 import { partnerApi } from '@/lib/partner-api';
 import { UploadError, uploadForVendor } from '@/lib/upload';
 import { usePartner } from '@/lib/use-partner';
@@ -48,7 +49,7 @@ export function PhotosView() {
     });
   }, reload);
 
-  const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : e.code === 'EMPTY_FILE' ? 'upload.empty' : 'upload.failed') : errorMessage(e));
+  const reason = (e: unknown) => (e instanceof UploadError ? t(e.code === 'SIZE_UNKNOWN' ? 'upload.sizeUnknown' : e.code === 'EMPTY_FILE' ? 'upload.empty' : 'upload.failed') : errorText(t, e));
 
   async function act(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -57,7 +58,7 @@ export function PhotosView() {
       await fn();
       reload();
     } catch (e) {
-      setProblem(errorMessage(e));
+      setProblem(errorText(t, e));
     } finally {
       setBusy(false);
     }
@@ -93,9 +94,9 @@ export function PhotosView() {
           {problem ?? error}
         </p>
       )}
-      {loading && <p className="muted">{t('common.loading')}</p>}
+      {loading && <GridSkeleton count={6} label={t('photos.title')} />}
 
-      {photos.length === 0 && !loading && <p className="muted">{t('photos.noCover')}</p>}
+      {photos.length === 0 && !loading && <EmptyState icon="🖼️" compact title={t('photos.noCover')} />}
 
       <ul className="grid" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
         {photos.map((m) => (

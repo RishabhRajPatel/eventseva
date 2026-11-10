@@ -14,23 +14,14 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  answerLines,
-  formatDateTime,
-  formatDay,
-  rupees,
-  type Booking,
-  type CancelPreview,
-  type CashSummary,
-  type MoneySummary,
-  type PaymentOrder,
-} from '@eventseva/app-shared';
+import { RowsSkeleton } from '@/components/States';
+import { errorText, answerLines, formatDateTime, formatDay, rupees, type Booking, type CancelPreview, type CashSummary, type MoneySummary, type PaymentOrder } from '@eventseva/app-shared';
 import type { Language } from '@eventseva/core';
 import { BookingStatusBadge } from '@/components/BookingStatusBadge';
 import { ChangeRequest } from '@/components/ChangeRequest';
 import { RentalSection } from '@/components/RentalSection';
 import { ReviewForm } from '@/components/ReviewForm';
-import { api, errorMessage, paymentsMode } from '@/lib/api';
+import { api, paymentsMode } from '@/lib/api';
 import { PaymentCancelled, payWithRazorpay } from '@/lib/razorpay';
 import { useLoggedIn } from '@/lib/use-user';
 import { readUser } from '@/lib/user-cookie';
@@ -155,9 +146,9 @@ export function BookingDetail({ bookingId }: { bookingId: string }) {
       setMoney(m);
       setError(null);
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     }
-  }, [bookingId]);
+  }, [bookingId, t]);
 
   useEffect(() => {
     if (!loggedIn) return;
@@ -179,7 +170,7 @@ export function BookingDetail({ bookingId }: { bookingId: string }) {
       const result = await payWithRazorpay({ order, description: booking?.item.title ?? 'EventSeva', prefill: { name: user?.name, contact: user?.phone } });
       await api.post(`/v1/bookings/${bookingId}/pay/verify`, result);
     } catch (e) {
-      if (!(e instanceof PaymentCancelled)) setActionError(errorMessage(e));
+      if (!(e instanceof PaymentCancelled)) setActionError(errorText(t, e));
     } finally {
       await load();
       setBusy(false);
@@ -192,7 +183,7 @@ export function BookingDetail({ bookingId }: { bookingId: string }) {
     try {
       await api.post(`/v1/bookings/${bookingId}/pay/dev`);
     } catch (e) {
-      setActionError(errorMessage(e));
+      setActionError(errorText(t, e));
     } finally {
       await load();
       setBusy(false);
@@ -204,7 +195,7 @@ export function BookingDetail({ bookingId }: { bookingId: string }) {
     try {
       setPreview(await api.get<CancelPreview>(`/v1/bookings/${bookingId}/cancel-preview`));
     } catch (e) {
-      setActionError(errorMessage(e));
+      setActionError(errorText(t, e));
     }
   }
 
@@ -216,7 +207,7 @@ export function BookingDetail({ bookingId }: { bookingId: string }) {
       setPreview(null);
       await load();
     } catch (e) {
-      setActionError(errorMessage(e));
+      setActionError(errorText(t, e));
     } finally {
       setBusy(false);
     }
@@ -237,7 +228,7 @@ export function BookingDetail({ bookingId }: { bookingId: string }) {
   if (!booking) {
     return (
       <div className="page">
-        <p className="muted">{t('common.loading')}</p>
+        <RowsSkeleton count={3} />
       </div>
     );
   }

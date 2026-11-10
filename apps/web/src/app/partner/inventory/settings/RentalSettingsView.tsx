@@ -7,8 +7,8 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { checkPrice, paiseToRupeesInput, type RentalSettings } from '@eventseva/app-shared';
-import { errorMessage } from '@/lib/api';
+import { FormSkeleton } from '@/components/States';
+import { errorText, checkPrice, paiseToRupeesInput, type RentalSettings } from '@eventseva/app-shared';
 import { partnerApi } from '@/lib/partner-api';
 import { usePartner } from '@/lib/use-partner';
 import { useSeededForm } from '@/lib/use-seeded-form';
@@ -60,7 +60,7 @@ export function RentalSettingsView() {
   // There is one set of settings, so once it has arrived the form never re-seeds.
   const [form, setForm] = useSeededForm<Form>(data ? 'settings' : null, () => formOf(data!));
 
-  if (loading && !form) return <div className="page"><p className="muted">{t('common.loading')}</p></div>;
+  if (loading && !form) return <div className="page"><FormSkeleton fields={4} /></div>;
   if (!form) return null;
 
   const set = (patch: Partial<Form>) => {
@@ -88,7 +88,7 @@ export function RentalSettingsView() {
       });
       setSaved(true);
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
     } finally {
       setBusy(false);
     }

@@ -11,30 +11,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  availabilityForm,
-  checkPrice,
-  paiseToRupeesInput,
-  planForms,
-  priceRuleForms,
-  questionForms,
-  toAvailability,
-  toPlans,
-  toPriceRules,
-  toQuestions,
-  type AvailabilityForm,
-  type EngineService,
-  type EnginePricing,
-  type EventType,
-  type PlanForm,
-  type PriceRuleForm,
-  type PricingModel,
-  type QuestionForm,
-  type ServiceSetup,
-  type VendorResource,
-} from '@eventseva/app-shared';
+import { FormSkeleton } from '@/components/States';
+import { errorText, availabilityForm, checkPrice, paiseToRupeesInput, planForms, priceRuleForms, questionForms, toAvailability, toPlans, toPriceRules, toQuestions, type AvailabilityForm, type EngineService, type EnginePricing, type EventType, type PlanForm, type PriceRuleForm, type PricingModel, type QuestionForm, type ServiceSetup, type VendorResource } from '@eventseva/app-shared';
 import { AvailabilitySection, EventTypesSection, PlansSection, PriceRulesSection, QuestionsSection } from '@/components/partner/ServiceConfigSections';
-import { errorMessage } from '@/lib/api';
 import { partnerApi } from '@/lib/partner-api';
 import { usePartner } from '@/lib/use-partner';
 import { useSeededForm } from '@/lib/use-seeded-form';
@@ -114,7 +93,7 @@ export function ServiceEditor({ serviceId }: { serviceId: string | null }) {
   if (!setup || !form) {
     return (
       <div className="page">
-        <p className="muted">{t('common.loading')}</p>
+        <FormSkeleton fields={4} />
       </div>
     );
   }
@@ -182,7 +161,7 @@ export function ServiceEditor({ serviceId }: { serviceId: string | null }) {
       router.push('/partner/services');
       router.refresh();
     } catch (e) {
-      setError(e instanceof Error && !('status' in e) ? e.message : errorMessage(e));
+      setError(e instanceof Error && !('status' in e) ? e.message : errorText(t, e));
       setBusy(false);
     }
   }
@@ -196,7 +175,7 @@ export function ServiceEditor({ serviceId }: { serviceId: string | null }) {
       router.push('/partner/services');
       router.refresh();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorText(t, e));
       setBusy(false);
     }
   }

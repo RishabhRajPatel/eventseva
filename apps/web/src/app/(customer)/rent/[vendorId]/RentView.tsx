@@ -7,24 +7,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  RENTAL_TIMES,
-  addDaysTo,
-  cartLines,
-  formatClock,
-  istIso,
-  lineProblem,
-  newIdempotencyKey,
-  rentalDays,
-  rupees,
-  stepQty,
-  type EventSummary,
-  type Quote,
-  type RentalCart,
-  type RentalCatalogue,
-} from '@eventseva/app-shared';
+import { RowsSkeleton, Skeleton } from '@/components/States';
+import { errorText, RENTAL_TIMES, addDaysTo, cartLines, formatClock, istIso, lineProblem, newIdempotencyKey, rentalDays, rupees, stepQty, type EventSummary, type Quote, type RentalCart, type RentalCatalogue } from '@eventseva/app-shared';
 import { EventPicker } from '@/components/EventPicker';
-import { ApiError, api, errorMessage } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import { useLoggedIn } from '@/lib/use-user';
 
 export function RentView({ vendorId, vendorName }: { vendorId: string; vendorName: string }) {
@@ -55,13 +41,13 @@ export function RentView({ vendorId, vendorName }: { vendorId: string; vendorNam
         const res = await api.get<RentalCatalogue>(`/v1/vendors/${vendorId}/rentals`, { from: startsAt, until: endsAt });
         if (live) setCatalogue(res);
       } catch (e) {
-        if (live) setError(errorMessage(e));
+        if (live) setError(errorText(t, e));
       }
     })();
     return () => {
       live = false;
     };
-  }, [vendorId, startsAt, endsAt]);
+  }, [vendorId, startsAt, endsAt, t]);
 
   const lines = cartLines(picked);
   // What the price would be asked for. An empty string means there is nothing to price yet, and
@@ -83,7 +69,7 @@ export function RentView({ vendorId, vendorName }: { vendorId: string; vendorNam
           const quote = await api.post<Quote>('/v1/quotes', JSON.parse(askKey) as Record<string, unknown>);
           if (live) setPriced({ key: askKey, quote, error: null });
         } catch (e) {
-          if (live) setPriced({ key: askKey, quote: null, error: errorMessage(e) });
+          if (live) setPriced({ key: askKey, quote: null, error: errorText(t, e) });
         }
       })();
     }, 400);
@@ -91,7 +77,7 @@ export function RentView({ vendorId, vendorName }: { vendorId: string; vendorNam
       live = false;
       clearTimeout(id);
     };
-  }, [askKey]);
+  }, [askKey, t]);
 
   const current = priced?.key === askKey ? priced : null;
   const quote = current?.quote ?? null;
@@ -108,7 +94,7 @@ export function RentView({ vendorId, vendorName }: { vendorId: string; vendorNam
       });
       router.push(`/account/bookings/${id}`);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : errorMessage(e));
+      setError(e instanceof ApiError ? e.message : errorText(t, e));
       setSending(false);
     }
   }
@@ -172,7 +158,7 @@ export function RentView({ vendorId, vendorName }: { vendorId: string; vendorNam
             </div>
 
             {catalogue === null ? (
-              <p className="muted">{t('common.loading')}</p>
+              <RowsSkeleton count={4} />
             ) : (
               <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                 {catalogue.items.map((item) => {
@@ -217,7 +203,8 @@ export function RentView({ vendorId, vendorName }: { vendorId: string; vendorNam
       <aside className="aside card stack">
         <h2>{t('web.book.priceTitle')}</h2>
         {!quote ? (
-          <p className="muted small">{lines.length ? t('common.loading') : t('cart.empty')}</p>
+          // Nothing picked yet is a different thing from a price still arriving.
+          lines.length ? <Skeleton width="7rem" height="1.25rem" /> : <p className="muted small">{t('cart.empty')}</p>
         ) : (
           <>
             <ul className="stack small" style={{ listStyle: 'none', padding: 0, margin: 0, gap: '0.25rem' }}>

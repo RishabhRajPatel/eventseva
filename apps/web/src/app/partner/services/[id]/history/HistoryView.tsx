@@ -5,6 +5,7 @@
 // so can EventSeva when a customer asks why a booking cost what it did.
 import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
+import { EmptyState, RowsSkeleton } from '@/components/States';
 import { formatDateTime, type ServiceConfigChange } from '@eventseva/app-shared';
 import { usePartner } from '@/lib/use-partner';
 
@@ -21,13 +22,13 @@ export function HistoryView({ serviceId }: { serviceId: string }) {
         </Link>
       </div>
 
-      {loading && <p className="muted">{t('common.loading')}</p>}
+      {loading && <RowsSkeleton count={3} />}
       {error && (
         <p className="notice notice-error" role="alert">
           {error}
         </p>
       )}
-      {data?.items.length === 0 && <p className="muted">{t('serviceConfig.historyEmpty')}</p>}
+      {data?.items.length === 0 && <EmptyState icon="🕓" compact title={t('serviceConfig.historyEmpty')} />}
 
       <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
         {(data?.items ?? []).map((change) => (
