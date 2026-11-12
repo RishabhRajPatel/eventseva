@@ -62,13 +62,41 @@ export class SettingsService {
     };
   }
 
-  /** The current settings, from cache when it is fresh. */
+  /** The current settings, from cache when it is fresh. Only for callers *outside* a transaction. */
   async get(now = Date.now()): Promise<PlatformSettings> {
     if (this.cached && now - this.readAt < SETTINGS_TTL_MS) return this.cached;
     this.reading ??= this.read().finally(() => {
       this.reading = undefined;
     });
     return this.reading;
+  }
+
+  /**
+   * The same settings for a caller that is already inside a transaction, read through that caller's
+   * own client.
+   *
+   * `get()` would reach into the pool for a second connection. Every booking prices itself inside a
+   * transaction and asks for the settings while doing it, so once as many bookings are in flight as
+   * the pool is wide (`DB_POOL_MAX`, 10 by default), all of them hold a connection and all of them
+   * wait for one that no one can release: the pool deadlocks until `connectionTimeoutMillis` and
+   * every one of those bookings answers 500. The cache hides it most of the time, which is what
+   * makes it so easy to miss — it needs a cold cache, and the cache goes cold every 30 seconds
+   * (`SETTINGS_TTL_MS`), on every settings save, and on every deploy.
+   *
+   * A hit is served from the cache as usual; only a miss costs the caller one extra round trip on
+   * the connection it already holds. Nothing here writes, so it is safe inside someone else's
+   * transaction and unaffected if that transaction later rolls back.
+   */
+  async inTx(q: Queryable, now = Date.now()): Promise<PlatformSettings> {
+    if (this.cached && now - this.readAt < SETTINGS_TTL_MS) return this.cached;
+    // Same generation guard as `read()`: a save that lands while this is in flight wins.
+    const generation = this.generation;
+    const settings = (await this.fresh(q)) ?? this.fromEnv();
+    if (generation === this.generation) {
+      this.cached = settings;
+      this.readAt = Date.now();
+    }
+    return settings;
   }
 
   private async read(): Promise<PlatformSettings> {

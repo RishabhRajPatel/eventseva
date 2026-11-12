@@ -383,9 +383,11 @@ export class InventoryService {
     if (body.until.getTime() < Date.now()) throw bad('DATE_IN_PAST', 'This time has already passed.');
     if (body.until.getTime() - body.from.getTime() > 366 * 86_400_000) throw bad('VALIDATION', 'Block at most a year at a time.');
     return this.db.tx(async (client) => {
+      // The lock first, then the stock: read the other way round, this would be counting against a
+      // quantity an edit may already have changed (the same race `poolTotal` closes for bookings).
+      await lockPool(client, poolKey(itemId));
       const item = await this.db.one<ItemRow>(client, 'SELECT * FROM inventory_items WHERE id = $1 AND vendor_id = $2 AND deleted_at IS NULL', [itemId, vendorId]);
       if (!item) throw new AppError('NOT_FOUND', 'Item not found.', HttpStatus.NOT_FOUND);
-      await lockPool(client, poolKey(itemId));
       const used = await poolUsed(client, poolKey(itemId), body.from, body.until);
       const free = item.total_qty - item.repair_qty - used;
       if (body.qty > free) {

@@ -76,12 +76,40 @@ export async function peakUsed(q: Queryable, poolKey: string, from: Date): Promi
 
 export const lockPool = (q: Queryable, poolKey: string) => q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [poolKey]);
 
+/**
+ * How big the pool really is, now that this transaction holds its lock.
+ *
+ * `need.total` was worked out while pricing, several statements before the lock was taken, and for
+ * rental stock it is a number the vendor can change: `total_qty - repair_qty` of an item they own.
+ * `InventoryService.update` guards that edit by counting the holds that exist when it runs
+ * (STOCK_COMMITTED), so the two must not both read a stale answer — and a booking priced against
+ * ten chairs would otherwise still take all ten after the vendor cut the item to two, leaving more
+ * booked than the vendor owns.
+ *
+ * Re-reading here closes it, because the edit can only be in one of two places by now: already
+ * committed, and so visible to this read; or still waiting for this pool's lock, in which case it
+ * will count this hold when it gets it. An item deleted or archived since pricing has nothing left
+ * to give, and the booking is refused rather than taking stock that is no longer listed.
+ *
+ * Pools whose size is not a row the vendor edits mid-booking (a service's `maxConcurrent`, a
+ * vendor's head-count, a day's guest capacity) keep the size they were priced with.
+ */
+async function poolTotal(q: Queryable, poolKey: string, pricedTotal: number): Promise<number> {
+  if (!poolKey.startsWith('item:')) return pricedTotal;
+  const r = await q.query<{ usable: number }>(
+    'SELECT (total_qty - repair_qty) AS usable FROM inventory_items WHERE id = $1 AND deleted_at IS NULL',
+    [poolKey.slice('item:'.length)],
+  );
+  return Math.min(pricedTotal, r.rows[0]?.usable ?? 0);
+}
+
 export async function holdPool(q: Queryable, need: Extract<Need, { kind: 'pool' }>, h: Holding) {
   const [from, until] = need.period ?? [h.from, h.until];
   // One transaction at a time per pool: count, then insert, with nobody slipping in between.
   await lockPool(q, need.poolKey);
+  const total = await poolTotal(q, need.poolKey, need.total);
   const used = await poolUsed(q, need.poolKey, from, until, h.bookingId);
-  if (used + need.qty > need.total) throw new Unavailable(need.label, { available: Math.max(0, need.total - used), requested: need.qty });
+  if (used + need.qty > total) throw new Unavailable(need.label, { available: Math.max(0, total - used), requested: need.qty });
   await q.query(
     `INSERT INTO capacity_holds (pool_key, vendor_id, booking_id, qty, period, status, expires_at) VALUES ($1, $2, $3, $4, $5::tstzrange, $6, $7)`,
     [need.poolKey, h.vendorId, h.bookingId, need.qty, range(from, until), h.status, h.expiresAt],

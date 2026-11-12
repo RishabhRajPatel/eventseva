@@ -25,7 +25,24 @@ describe('platform settings', () => {
     t.app.get(BookingsService); // the sweep is off in tests (BOOKING_SWEEP_SEC=0)
     cityId = (await t.db.one(t.db, `SELECT id FROM cities WHERE name = 'Prayagraj'`)).id;
   });
-  afterAll(() => t.app.close());
+  const restoreDefaults = () =>
+    t.db.query(
+      `UPDATE platform_settings SET advance_percent = 25, commission_percent = 10, cash_dues_limit_paise = 500000,
+              cancellation = '{"customer":[{"minDays":15,"percent":90},{"minDays":7,"percent":50},{"minDays":0,"percent":0}],"vendorPercent":100}'::jsonb,
+              platform_name = 'EventSeva', platform_address = NULL, platform_gstin = NULL, updated_by = NULL
+        WHERE id = 1`,
+    );
+
+  // Putting the settings back on the way in protects this suite from whatever ran before it, but
+  // not the suites that run after it from this one: the last test here leaves a 90% advance on a
+  // row `t.reset()` never truncates, and every later suite prices its bookings with it. Which
+  // suites those are depends on the order Jest happens to pick, so the damage is invisible until it
+  // moves. Restore on the way out too.
+  afterAll(async () => {
+    await restoreDefaults();
+    settings.invalidate();
+    await t.app.close();
+  });
 
   const as = (token: string) => ({
     get: (url: string) => t.http().get(url).set('Authorization', `Bearer ${token}`),
@@ -36,12 +53,7 @@ describe('platform settings', () => {
   beforeEach(async () => {
     await t.reset();
     // reset() does not touch platform_settings, so put it back to the migration's defaults.
-    await t.db.query(
-      `UPDATE platform_settings SET advance_percent = 25, commission_percent = 10, cash_dues_limit_paise = 500000,
-              cancellation = '{"customer":[{"minDays":15,"percent":90},{"minDays":7,"percent":50},{"minDays":0,"percent":0}],"vendorPercent":100}'::jsonb,
-              platform_name = 'EventSeva', platform_address = NULL, platform_gstin = NULL, updated_by = NULL
-        WHERE id = 1`,
-    );
+    await restoreDefaults();
     settings.invalidate();
     vendorToken = (await t.login('9811111111', 'partner')).body.accessToken;
     const dj = (await t.db.one(t.db, `SELECT id FROM categories WHERE slug = 'dj'`)).id;

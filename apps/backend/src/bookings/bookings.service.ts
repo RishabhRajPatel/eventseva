@@ -248,7 +248,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           });
         }
       }
-      const s = await this.settings.get();
+      const s = await this.settings.inTx(client);
       const money = priceBooking(item.price_paise, quantity, s.advancePercent, s.commissionPercent);
       if (money.amountPaise > MAX_BOOKING_PAISE) throw new AppError('AMOUNT_TOO_HIGH', 'Please split this into smaller bookings.');
       assertExpectedTotal(body.expectedTotalPaise, money.amountPaise);
@@ -355,14 +355,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     return this.db.tx(async (client) => {
       const c = await this.db.one(client, 'SELECT id FROM checkouts WHERE id = $1 AND customer_id = $2 FOR UPDATE', [checkoutId, customerId]);
       if (!c) throw new AppError('NOT_FOUND', 'Not found.', HttpStatus.NOT_FOUND);
-      const due = (await client.query<{ id: string; amount: number }>(
-        `SELECT id, (advance_paise - discount_paise)::int AS amount FROM bookings
-          WHERE group_id = $1 AND status = 'accepted' AND pay_mode = 'online' AND (pay_by IS NULL OR pay_by > now())
-          ORDER BY id FOR UPDATE`,
-        [checkoutId],
-      )).rows.filter((r) => r.amount > 0);
-      if (!due.length) throw new AppError('NOTHING_TO_PAY', 'Nothing in this checkout is waiting for payment.', HttpStatus.CONFLICT);
-      const total = due.reduce((sum, r) => sum + r.amount, 0);
+      // The open order before the bookings, because `paymentCaptured` takes those same two rows in
+      // that order. Taken the other way round, a customer tapping "Pay together" again while the
+      // first order is captured deadlocks: this transaction holds the bookings and waits for the
+      // order, the capture holds the order and waits for the bookings, and Postgres kills one of
+      // them — a 500 on a payment screen, with real money in flight.
       const open = await this.db.one<{ id: string; razorpay_order_id: string; shares: { booking_id: string; amount_paise: number }[] }>(
         client,
         `SELECT o.id, o.razorpay_order_id,
@@ -371,6 +368,14 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
            FROM payment_orders o WHERE o.checkout_id = $1 AND o.status = 'created' FOR UPDATE`,
         [checkoutId],
       );
+      const due = (await client.query<{ id: string; amount: number }>(
+        `SELECT id, (advance_paise - discount_paise)::int AS amount FROM bookings
+          WHERE group_id = $1 AND status = 'accepted' AND pay_mode = 'online' AND (pay_by IS NULL OR pay_by > now())
+          ORDER BY id FOR UPDATE`,
+        [checkoutId],
+      )).rows.filter((r) => r.amount > 0);
+      if (!due.length) throw new AppError('NOTHING_TO_PAY', 'Nothing in this checkout is waiting for payment.', HttpStatus.CONFLICT);
+      const total = due.reduce((sum, r) => sum + r.amount, 0);
       const same = open && JSON.stringify(open.shares) === JSON.stringify(due.map((d) => ({ booking_id: d.id, amount_paise: d.amount })));
       let orderId: string;
       if (same) {
@@ -446,12 +451,19 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
    */
   async paymentCaptured(orderId: string, paymentId: string): Promise<'confirmed' | 'refunded' | 'already_done' | 'unknown_order'> {
     return this.thenSendRefunds(this.db.tx(async (client) => {
-      const p = await this.db.one<PaymentRow>(
-        client,
-        `SELECT id, booking_id, amount_paise, status, type FROM payments WHERE razorpay_order_id = $1 FOR UPDATE`,
-        [orderId],
-      );
-      if (p) {
+      // Everything that moves money takes its locks in one order — checkout, payment order,
+      // booking, payment — so that two of these paths meeting on the same booking queue up instead
+      // of deadlocking. Here that means the booking has to be locked before its payment row, which
+      // takes two reads: one without a lock, only to learn which booking this order belongs to,
+      // and one under that booking's lock to decide what to do with it.
+      const belongsTo = await this.db.one<{ booking_id: string }>(client, 'SELECT booking_id FROM payments WHERE razorpay_order_id = $1', [orderId]);
+      if (belongsTo) {
+        await this.lockBooking(client, belongsTo.booking_id, {});
+        const p = (await this.db.one<PaymentRow>(
+          client,
+          `SELECT id, booking_id, amount_paise, status, type FROM payments WHERE razorpay_order_id = $1 FOR UPDATE`,
+          [orderId],
+        ))!;
         if (p.status === 'paid' || p.status === 'refunded') return 'already_done';
         return this.applyPayment(client, p, paymentId);
       }
@@ -461,8 +473,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       if (!g) return 'unknown_order';
       if (g.status === 'paid') return 'already_done';
       await client.query(`UPDATE payment_orders SET status = 'paid', razorpay_payment_id = $2, paid_at = now() WHERE id = $1`, [g.id, paymentId]);
+      // No FOR UPDATE: this order's row is already held, and nothing may touch its shares without
+      // taking that first, so locking them here would only put `payments` ahead of `bookings` and
+      // reintroduce the deadlock. `applyPayment` locks each booking, then writes its share.
       const shares = (await client.query<PaymentRow>(
-        `SELECT id, booking_id, amount_paise, status, type FROM payments WHERE order_group_id = $1 ORDER BY booking_id FOR UPDATE`,
+        `SELECT id, booking_id, amount_paise, status, type FROM payments WHERE order_group_id = $1 ORDER BY booking_id`,
         [g.id],
       )).rows;
       const results: string[] = [];
@@ -837,7 +852,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const tax = snap.tax ? Math.round((subtotal * snap.tax) / 100) : 0;
     const total = subtotal + tax;
     if (total > MAX_BOOKING_PAISE) throw new AppError('AMOUNT_TOO_HIGH', 'Please split this into smaller bookings.');
-    const s = await this.settings.get();
+    const s = await this.settings.inTx(q);
     const advance = total === 0 ? 0 : snap.advance?.fixedPaise ? Math.min(snap.advance.fixedPaise, total) : Math.round((total * (snap.advance?.percent ?? s.advancePercent)) / 100);
     const commission = Math.round((subtotal * s.commissionPercent) / 100);
     await q.query(

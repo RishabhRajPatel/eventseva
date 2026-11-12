@@ -55,7 +55,7 @@ export class CashService {
       [vendorId],
     );
     const tooOld = d!.oldest && Date.now() - new Date(d!.oldest).getTime() > DUES_MAX_AGE_DAYS * 86_400_000;
-    if (d!.open > (await this.settings.get()).cashDuesLimitPaise || tooOld) {
+    if (d!.open > (await this.settings.inTx(q)).cashDuesLimitPaise || tooOld) {
       throw new AppError('CASH_NOT_AVAILABLE', 'This vendor cannot take cash bookings right now. Please pay online.', HttpStatus.CONFLICT);
     }
   }

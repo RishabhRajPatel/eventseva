@@ -215,7 +215,8 @@ export class EngineService {
     if (taxPaise) lines.push({ code: 'tax', label: `GST ${p.taxPercent}%`, qty: 1, unitPaise: taxPaise, amountPaise: taxPaise, kind: 'tax' });
     const total = subtotal + taxPaise;
     const r = ctx.rules;
-    const s = await this.settings.get();
+    // Through `q`, not the pool: `price` always runs inside the caller's transaction.
+    const s = await this.settings.inTx(q);
     const advance = total === 0 ? 0 : r.advance?.fixedPaise ? Math.min(r.advance.fixedPaise, total) : Math.round((total * (r.advance?.percent ?? s.advancePercent)) / 100);
     const deposit = plan.depositPaise + (r.deposit?.fixedPaise && ctx.type !== 'transport' ? r.deposit.fixedPaise : 0) + (r.deposit?.percent ? Math.round((subtotal * r.deposit.percent) / 100) : 0);
     if (deposit) lines.push({ code: 'deposit', label: 'Refundable security deposit', qty: 1, unitPaise: deposit, amountPaise: deposit, kind: 'deposit' });
@@ -265,7 +266,21 @@ export class EngineService {
     if (age < minAge) throw new AppError('TOO_YOUNG', `Self-drive needs a driver aged ${minAge} or more.`, HttpStatus.BAD_REQUEST, { minAge });
   }
 
-  /** The vendor's own calendar blocks (and old slot bookings) also stop their team being booked. */
+  /**
+   * The vendor's own calendar blocks (and old slot bookings) also stop their team being booked.
+   *
+   * This reads `availability` without locking the vendor, while `BookingsService.block()` takes
+   * that row `FOR UPDATE` before writing a block — so on the face of it a block could commit
+   * between this check and the reservation, leaving the evening both blocked and booked. It cannot,
+   * but only because of a lock nobody wrote on purpose: inserting the booking takes `FOR KEY SHARE`
+   * on the parent `vendors` row for the foreign key (measured: a `RowShareLock`, and `block()`'s
+   * `SELECT … FOR UPDATE` waits behind it), which serialises the two.
+   *
+   * It is load-bearing and incidental, which is a bad combination. If the order here ever changes
+   * so that the holds are taken before the booking row exists, take the vendor row explicitly —
+   * `BookingsService.request` already does, for exactly this reason. `p0-pass2.spec.ts` ("a vendor
+   * blocking the day while a customer books the crew") is what notices if it breaks.
+   */
   private async checkVendorCalendar(q: Queryable, vendorId: string, needs: Need[], from: Date, until: Date, crewId: string | null) {
     // The vendor's own team, one or several (a pool per service): their calendar blocks apply.
     const team = needs.some((n) => (n.kind === 'resource' && n.resourceId === crewId) || (n.kind === 'pool' && n.poolKey.startsWith('service:')));

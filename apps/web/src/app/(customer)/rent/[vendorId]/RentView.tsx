@@ -5,10 +5,10 @@
 // customer inside the vendor's minimums, maximums and stock before the server has to say no.
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RowsSkeleton, Skeleton } from '@/components/States';
-import { errorText, RENTAL_TIMES, addDaysTo, cartLines, formatClock, istIso, lineProblem, newIdempotencyKey, rentalDays, rupees, stepQty, type EventSummary, type Quote, type RentalCart, type RentalCatalogue } from '@eventseva/app-shared';
+import { errorText, RENTAL_TIMES, addDaysTo, cartLines, formatClock, istIso, lineProblem, idempotency, rentalDays, rupees, stepQty, type EventSummary, type Quote, type RentalCart, type RentalCatalogue } from '@eventseva/app-shared';
 import { EventPicker } from '@/components/EventPicker';
 import { ApiError, api } from '@/lib/api';
 import { useLoggedIn } from '@/lib/use-user';
@@ -28,6 +28,11 @@ export function RentView({ vendorId, vendorName }: { vendorId: string; vendorNam
   const [catalogue, setCatalogue] = useState<RentalCatalogue | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // One key per order, kept across retries. Minting it inside `send` instead made the header
+  // decorative: the server keys on (customer, key), so a retry after a timeout — exactly when the
+  // booking may already have been made — asked for a second one and held the stock twice.
+  const keys = useRef(idempotency('rent'));
+  const sendingRef = useRef(false);
 
   // Delivered on the event day, collected `days` later.
   const startsAt = event ? istIso(event.eventDate, fromTime) : null;
@@ -85,16 +90,23 @@ export function RentView({ vendorId, vendorName }: { vendorId: string; vendorNam
 
   async function send() {
     if (!event || !catalogue?.serviceId || !quote || !startsAt || !endsAt) return;
+    // Here as well as on the button: `sending` is state, so two taps dispatched before React
+    // re-renders would both get past `disabled`.
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     setError(null);
     try {
+      const body = { eventId: event.id, serviceId: catalogue.serviceId, startsAt, endsAt, lines, expectedTotalPaise: quote.totalPaise };
       const { id } = await api.request<{ id: string }>('POST', '/v1/engine-bookings', {
-        body: { eventId: event.id, serviceId: catalogue.serviceId, startsAt, endsAt, lines, expectedTotalPaise: quote.totalPaise },
-        headers: { 'Idempotency-Key': newIdempotencyKey() },
+        body,
+        headers: { 'Idempotency-Key': keys.current.keyFor(body) },
       });
+      keys.current.done();
       router.push(`/account/bookings/${id}`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : errorText(t, e));
+      sendingRef.current = false;
       setSending(false);
     }
   }
