@@ -45,6 +45,32 @@ export const VENDOR_RULE_KEYS: (keyof RuleSet)[] = [
   'workingDays', 'blockedDates', 'maxAdvanceDays', 'maxPerDay', 'breaks', 'maxConcurrent',
 ];
 
+/**
+ * The two rules that size a pool rather than describe how a service is sold. They are a fact about
+ * the vendor's business — how many teams they can field, how many guests they can feed in a day —
+ * and every rate plan of one service draws on the same teams and the same kitchen.
+ *
+ * So they are a property of the service, never of a plan. All plans of a service share the one pool
+ * `service:<id>` (or `guests:<id>:<day>`), and a plan that claimed its own number would be claiming
+ * a share of a thing it does not own: "plan A: 3 teams, plan B: 1 team" has no answer to the only
+ * question the pool asks, which is how many teams exist. See `PLAN_RULE_KEYS`.
+ */
+export const POOL_RULE_KEYS = ['maxConcurrent', 'capacity'] as const satisfies readonly (keyof RuleSet)[];
+
+/** Keys a vendor may set on one rate plan: their own keys, less the two that size a shared pool. */
+export const PLAN_RULE_KEYS: (keyof RuleSet)[] = VENDOR_RULE_KEYS.filter((k) => !(POOL_RULE_KEYS as readonly string[]).includes(k));
+
+/**
+ * A plan's rules over its service's. The pool sizes stay the service's: `checkPlans` refuses to
+ * save them on a plan, and dropping them here means a plan saved before that check cannot oversell
+ * either — the stored value is simply never read.
+ */
+export function withPlanRules(serviceRules: RuleSet | null | undefined, planRules: RuleSet | null | undefined): RuleSet {
+  const plan: RuleSet = { ...(planRules ?? {}) };
+  for (const k of POOL_RULE_KEYS) delete plan[k];
+  return { ...(serviceRules ?? {}), ...plan };
+}
+
 export function effectiveRules(type: BookingTypeKey, template: CategoryTemplate, serviceRules: RuleSet): RuleSet {
   const vendor: RuleSet = {};
   for (const k of VENDOR_RULE_KEYS) if (serviceRules[k] !== undefined) (vendor as Record<string, unknown>)[k] = serviceRules[k];

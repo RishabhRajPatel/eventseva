@@ -15,7 +15,7 @@ import { postBookingEvent } from '../chat/booking-events';
 import { pointOf } from '../bookings/travel';
 import { HANDLERS, travelLine, type ItemRow, type PlanContext, type ResourceRow, type ServiceRow } from './booking-types';
 import { checkAll, holdAll, Unavailable } from './reservations';
-import { DEFAULT_CANCELLATION, effectiveRules, istDay, parseTime } from './rules';
+import { DEFAULT_CANCELLATION, effectiveRules, istDay, parseTime, withPlanRules } from './rules';
 import { adjustmentLines, allQuestions, checkEventServed, pickPlan, schemaVersion } from './service-config';
 import type { BookingTypeKey, CategoryTemplate, EngineRequest, FieldDef, Need, Quote, QuoteLine, RatePlan } from './types';
 
@@ -98,7 +98,7 @@ export class EngineService {
       plan = pickPlan(svc.plans, req.planId);
       if (plan) {
         svc.pricing = plan.pricing;
-        svc.rules = { ...(svc.rules ?? {}), ...(plan.rules ?? {}) };
+        svc.rules = withPlanRules(svc.rules, plan.rules);
       }
     }
     if (svc.vendor_user_id === customerId) throw new AppError('OWN_VENDOR', 'You cannot book your own business.');
@@ -269,22 +269,36 @@ export class EngineService {
   /**
    * The vendor's own calendar blocks (and old slot bookings) also stop their team being booked.
    *
-   * This reads `availability` without locking the vendor, while `BookingsService.block()` takes
-   * that row `FOR UPDATE` before writing a block — so on the face of it a block could commit
-   * between this check and the reservation, leaving the evening both blocked and booked. It cannot,
-   * but only because of a lock nobody wrote on purpose: inserting the booking takes `FOR KEY SHARE`
-   * on the parent `vendors` row for the foreign key (measured: a `RowShareLock`, and `block()`'s
-   * `SELECT … FOR UPDATE` waits behind it), which serialises the two.
+   * The vendor row is taken `FOR KEY SHARE` before `availability` is read, because
+   * `BookingsService.block()` takes that same row `FOR UPDATE` before writing a block and the two
+   * must not both be deciding at once.
    *
-   * It is load-bearing and incidental, which is a bad combination. If the order here ever changes
-   * so that the holds are taken before the booking row exists, take the vendor row explicitly —
-   * `BookingsService.request` already does, for exactly this reason. `p0-pass2.spec.ts` ("a vendor
-   * blocking the day while a customer books the crew") is what notices if it breaks.
+   * This used to be left to a lock nobody wrote on purpose: inserting the booking takes FOR KEY
+   * SHARE on the parent `vendors` row for its foreign key, and that does conflict with `block()`.
+   * But it is taken at the INSERT, several statements *after* the calendar has been read, so it
+   * only puts the two transactions in an order — it does not make the earlier read valid. One of
+   * the two orders was therefore still wrong, and measurably so: with the block holding the vendor
+   * row, the booking parks on `INSERT INTO bookings` (a ShareLock wait on the blocker's
+   * transaction), the block commits, the insert then goes through, and the evening ends up blocked
+   * and booked. Taking the lock here instead moves the wait to before the read, so whichever side
+   * arrives second sees what the first one did.
+   *
+   * FOR KEY SHARE rather than FOR UPDATE on purpose: it conflicts with `block()`, which is the
+   * point, and with nothing else — two customers booking the same vendor still run side by side,
+   * which `FOR UPDATE` would have put in a queue. It is also the very lock this transaction already
+   * takes at the INSERT, so the locks held at commit are unchanged and no new ordering appears
+   * against anything else; only the moment of acquiring it moves earlier. Relative to the pool
+   * locks taken later that leaves vendor-then-pool, which is the order `EngineCatalogService` and
+   * `InventoryService` already use.
+   *
+   * `p0-vendor-calendar.spec.ts` drives both orders deterministically and watches
+   * `pg_stat_database.deadlocks`.
    */
   private async checkVendorCalendar(q: Queryable, vendorId: string, needs: Need[], from: Date, until: Date, crewId: string | null) {
     // The vendor's own team, one or several (a pool per service): their calendar blocks apply.
     const team = needs.some((n) => (n.kind === 'resource' && n.resourceId === crewId) || (n.kind === 'pool' && n.poolKey.startsWith('service:')));
     if (!team) return;
+    await q.query('SELECT 1 FROM vendors WHERE id = $1 FOR KEY SHARE', [vendorId]);
     const clash = await this.db.one(
       q,
       `SELECT 1 FROM availability a

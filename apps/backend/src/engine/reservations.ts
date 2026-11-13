@@ -80,34 +80,45 @@ export const lockPool = (q: Queryable, poolKey: string) => q.query('SELECT pg_ad
  * How big the pool really is, now that this transaction holds its lock.
  *
  * `need.total` was worked out while pricing, several statements before the lock was taken, and for
- * rental stock it is a number the vendor can change: `total_qty - repair_qty` of an item they own.
- * `InventoryService.update` guards that edit by counting the holds that exist when it runs
- * (STOCK_COMMITTED), so the two must not both read a stale answer — and a booking priced against
- * ten chairs would otherwise still take all ten after the vendor cut the item to two, leaving more
- * booked than the vendor owns.
+ * a counted pool it is a number that can change in between: `total_qty - repair_qty` of an item the
+ * vendor owns, or how many of their staff are still on the books. The guards on the other side —
+ * `InventoryService.update`'s STOCK_COMMITTED, `EngineCatalogService`'s RESOURCE_BOOKED — count the
+ * holds that exist when *they* run, so neither side may read a stale answer, or a booking priced
+ * against ten chairs still takes all ten after the vendor cut the item to two.
  *
- * Re-reading here closes it, because the edit can only be in one of two places by now: already
+ * Re-reading here closes it, because the change can only be in one of two places by now: already
  * committed, and so visible to this read; or still waiting for this pool's lock, in which case it
  * will count this hold when it gets it. An item deleted or archived since pricing has nothing left
  * to give, and the booking is refused rather than taking stock that is no longer listed.
  *
- * Pools whose size is not a row the vendor edits mid-booking (a service's `maxConcurrent`, a
- * vendor's head-count, a day's guest capacity) keep the size they were priced with.
+ * A pool with no `recount` keeps the size it was priced with — see `Recount` for why that is the
+ * right answer for a number the vendor chooses rather than counts.
  */
-async function poolTotal(q: Queryable, poolKey: string, pricedTotal: number): Promise<number> {
-  if (!poolKey.startsWith('item:')) return pricedTotal;
-  const r = await q.query<{ usable: number }>(
-    'SELECT (total_qty - repair_qty) AS usable FROM inventory_items WHERE id = $1 AND deleted_at IS NULL',
-    [poolKey.slice('item:'.length)],
-  );
-  return Math.min(pricedTotal, r.rows[0]?.usable ?? 0);
+async function poolTotal(q: Queryable, need: Extract<Need, { kind: 'pool' }>): Promise<number> {
+  if (!need.recount) return need.total;
+  if (need.recount.of === 'item') {
+    const r = await q.query<{ usable: number }>(
+      'SELECT (total_qty - repair_qty) AS usable FROM inventory_items WHERE id = $1 AND deleted_at IS NULL',
+      [need.recount.itemId],
+    );
+    return Math.min(need.total, r.rows[0]?.usable ?? 0);
+  }
+  const r = await q.query<{ n: number }>(RESOURCE_COUNT, [need.recount.vendorId, need.recount.resourceKind]);
+  return Math.min(need.total, r.rows[0]?.n ?? 0);
 }
+
+/**
+ * The people a vendor can actually send: the same count `EngineService.load` prices against, so the
+ * two cannot disagree about how many there are.
+ */
+export const RESOURCE_COUNT = `SELECT count(*)::int AS n FROM resources
+   WHERE vendor_id = $1 AND kind = $2 AND status = 'active' AND verification IN ('approved', 'not_required')`;
 
 export async function holdPool(q: Queryable, need: Extract<Need, { kind: 'pool' }>, h: Holding) {
   const [from, until] = need.period ?? [h.from, h.until];
   // One transaction at a time per pool: count, then insert, with nobody slipping in between.
   await lockPool(q, need.poolKey);
-  const total = await poolTotal(q, need.poolKey, need.total);
+  const total = await poolTotal(q, need);
   const used = await poolUsed(q, need.poolKey, from, until, h.bookingId);
   if (used + need.qty > total) throw new Unavailable(need.label, { available: Math.max(0, total - used), requested: need.qty });
   await q.query(

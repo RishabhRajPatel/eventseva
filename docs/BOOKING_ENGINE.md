@@ -42,7 +42,7 @@ Booking types are the only code per kind of service. Everything else is configur
 |---|---|---|
 | Admin, per category | Booking type, pricing models allowed, questions, attributes, default rules, minimum notice | Every service in the category |
 | Vendor, per service | Price (model, rate, included hours / km, extras, GST) | Quote lines from the type's handler |
-| | **Rate plans** (`plans`): 2–6 ways to book, each with its own price and rule overrides (DJ "per hour" / "full night"; car "local" / "outstation") | The customer picks one (`planId`); its price and rules replace the service's for that booking |
+| | **Rate plans** (`plans`): 2–6 ways to book, each with its own price and rule overrides (DJ "per hour" / "full night"; car "local" / "outstation") | The customer picks one (`planId`); its price and rules replace the service's for that booking — except `maxConcurrent` and `capacity`, which a plan may not set (see **Pool sizes** below) |
 | | **Price rules** (`pricing.adjustments`): percent or amount by weekday, date range and event type | Extra lines on the service's own price, in order, never below zero |
 | | **Own questions** (`questions`): text, long text, number, yes/no, choices (may add a price), date, time, photo / PDF (private, opened through a 10-minute link by the customer and the vendor only); help text; shown only after a given earlier answer (`showIf`) | Asked after the category's; keys may not clash; hidden ones are neither required nor kept |
 | | **Breaks** (`breaks`) and **teams** (`maxConcurrent`) | No booking runs through a daily break; with several teams that many bookings may overlap (a pool per service instead of the one team) |
@@ -51,6 +51,17 @@ Booking types are the only code per kind of service. Everything else is configur
 | Vendor, rentals | Delivery, minimum order, notice, set-up / pick-up / cleaning time, approval, cash, price rules, working days, blocked dates, how far ahead, bookings per day | The rent lines of each rental |
 | Admin, per service | Take a service off the app with a reason, or put it back | New bookings refused; open ones go ahead; audited and in the history |
 | | Approval (instant or vendor), deposit, cash accepted, extras (add-ons), bundles | As before |
+
+**Pool sizes belong to the service, not to a plan.** `maxConcurrent` (teams at once) and `capacity`
+(guests in a day) size a pool — `service:<id>`, `guests:<id>:<day>` — and every rate plan of one
+service draws on that same pool. A per-plan figure would give one pool two totals and no answer to
+the only question it asks, which is how many teams exist, so `checkPlans` refuses to save one
+(`plans.N.rules.maxConcurrent`) and `withPlanRules` drops it at booking time for rows saved before
+that check. A vendor who wants plans with different capacity lists them as different services.
+
+They also may not be lowered under what is already booked: the save is refused with 409
+`LIMIT_COMMITTED` naming the committed count, the same way cutting committed stock
+(`STOCK_COMMITTED`) and standing down a booked person (`RESOURCE_BOOKED`) are.
 
 **Snapshots.** A booking keeps what was agreed: the price (the plan's, with its rules), the rules, the
 plan (`snapshot.plan`), the event type, and the questions as answered (`snapshot.questions` with a short
