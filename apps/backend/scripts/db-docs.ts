@@ -16,11 +16,22 @@ const SCHEMA_FILE = join(DATABASE_DIR, 'schema.sql');
 const TABLES_FILE = join(DATABASE_DIR, 'tables.md');
 const ADMIN_URL = process.env.DB_ADMIN_URL || process.env.TEST_ADMIN_DATABASE_URL || 'postgres://postgres:postgres@localhost:5432/postgres';
 
+/**
+ * How to run pg_dump. `pg_dump` on the PATH on CI and on any machine with the client tools, but a
+ * developer whose Postgres only exists as a container has the binary in there and not out here:
+ *
+ *   PG_DUMP="docker exec -i eventseva-db pg_dump" pnpm --filter @eventseva/backend db:docs
+ *
+ * Split on spaces rather than run through a shell, so the connection URL is still an argument and
+ * never a string something else gets to interpret.
+ */
+export const PG_DUMP = (process.env.PG_DUMP || 'pg_dump').split(' ').filter(Boolean);
+
 /** Reading order for tables.md; a table not listed here lands in "Other" so nothing is ever missed. */
 const GROUPS: [string, string[]][] = [
   ['Accounts and login', ['users', 'otp_requests', 'sessions', 'device_tokens', 'admin_users']],
   ['Catalogue', ['cities', 'categories']],
-  ['Vendors', ['vendors', 'vendor_documents', 'vendor_bank_accounts', 'services', 'packages', 'media', 'availability']],
+  ['Vendors', ['vendors', 'vendor_documents', 'vendor_bank_accounts', 'services', 'packages', 'media', 'availability', 'vendor_views']],
   ['Events and bookings', ['events', 'bookings', 'reviews', 'shortlists']],
   ['Booking engine: resources, holds and changes', ['resources', 'reservations', 'capacity_holds', 'service_addons', 'booking_addons', 'booking_inspections',
     'booking_charges', 'booking_changes', 'booking_events', 'customer_licences']],
@@ -150,7 +161,7 @@ export async function buildDocs(): Promise<{ schema: string; tables: string }> {
     await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
     await admin.query(`CREATE DATABASE ${dbName}`);
     await migrate(url, () => {});
-    const dump = execFileSync('pg_dump', ['--schema-only', '--no-owner', '--no-privileges', '--exclude-table=schema_migrations', url], {
+    const dump = execFileSync(PG_DUMP[0], [...PG_DUMP.slice(1), '--schema-only', '--no-owner', '--no-privileges', '--exclude-table=schema_migrations', url], {
       encoding: 'utf8',
       maxBuffer: 20 * 1024 * 1024,
     });
