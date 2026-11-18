@@ -23,4 +23,8 @@ WORKDIR /app/apps/backend
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://localhost:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-CMD ["sh", "-c", "pnpm migrate && node dist/main.js"]
+# `pnpm start`, not `node dist/main.js`, so the `prestart` check runs: it refuses to serve compiled
+# JavaScript older than the source it came from. Inside this image that can never happen — the build
+# above is part of the image — but the same command is what people run outside it, and there it has
+# caught an authorization guard that existed in src and not in dist.
+CMD ["sh", "-c", "pnpm migrate && pnpm start"]

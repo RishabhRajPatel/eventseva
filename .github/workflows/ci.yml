@@ -35,6 +35,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @eventseva/core build
       - run: pnpm --filter @eventseva/backend lint
+      # Compile before testing, so test/dist-build.spec.ts has a real dist/ to inspect. Without this
+      # it skips, and the one thing no other spec can check — that the guards survive compilation —
+      # would go unchecked. It also proves the build itself still works on a clean checkout.
+      - run: pnpm --filter @eventseva/backend build
+      - run: pnpm --filter @eventseva/backend check:dist
       # Migrations run from scratch in the test setup; db:docs --check is part of the tests.
       - run: pnpm --filter @eventseva/backend test
 

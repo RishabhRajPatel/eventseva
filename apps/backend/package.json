@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "check:dist": "tsx scripts/check-dist.ts",
+    "prestart": "tsx scripts/check-dist.ts",
     "start": "node dist/main.js",
     "dev": "tsc -p tsconfig.build.json && (tsc -p tsconfig.build.json --watch --preserveWatchOutput >/dev/null & node --watch dist/main.js)",
     "migrate": "tsx scripts/migrate.ts",
