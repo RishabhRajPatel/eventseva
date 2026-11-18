@@ -391,6 +391,80 @@ outright instead.**
 | `apps/customer` tests / lint | 146 passed across 26 suites / clean **after a fix — see below** |
 | `packages/app-shared` tests + lint | 37 passed, 0 failed / clean |
 
+### 5.1 Re-verification — 2026-11-17
+
+The table above is left as it was written on 2026-11-13. This is a fresh, complete sweep run after
+the vendor-analytics work and the admin authorization fix landed in the working tree. **Every row
+is a command that ran to completion and exited 0** — nothing here is inferred from an earlier run.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| backend full suite | `jest --runInBand` | **411 passed, 2 skipped, 0 failed** — 40 of 41 suites, 618.4 s |
+| backend typecheck | `tsc --noEmit -p tsconfig.json` | clean |
+| customer tests | `jest` | **146 passed**, 26 suites, 0 failed |
+| customer typecheck | `tsc --noEmit` | clean |
+| partner tests | `jest` | **151 passed**, 26 suites, 0 failed |
+| partner typecheck | `tsc --noEmit` | clean |
+| admin tests | `node --test` | **82 passed**, 0 failed, 0 skipped |
+| web tests | `node --test` | **70 passed**, 0 failed, 0 skipped |
+| web lint + typecheck + ESLint | `next typegen && tsc --noEmit && eslint` | clean |
+| app-shared tests | `node --test` | **37 passed**, 0 failed, 0 skipped |
+| app-shared typecheck | `tsc --noEmit` | clean |
+| web production build | `next build` | **succeeds** — 32 static pages |
+| admin production build | `next build` | **succeeds** — 31 static pages |
+| i18n parity, customer | key diff en ⇄ hi | 1120 ⇄ 1120, 0 missing, 0 extra |
+| i18n parity, partner | key diff en ⇄ hi | 1461 ⇄ 1461, 0 missing, 0 extra |
+
+Backend is up from 390/38 to **411/40**: the two new suites are `analytics.spec.ts` (vendor
+analytics) and `admin-roles.spec.ts` (§1.6's admin gap, now closed server-side). No previously
+passing test changed its result.
+
+**Three things this sweep turned up that the counts alone do not show:**
+
+1. **Both `next build` runs stop once with `SecurityFatalError`** — *"Your version of Next.js is
+   affected by a known security vulnerability. We strongly recommend you upgrade Next.js."* It is a
+   one-shot nudge per invocation, with a fresh id each time, and the identical retry builds
+   cleanly; the ✓ above comes from those retries. **Not a build failure, but the recommendation
+   stands and nothing has been upgraded.** A framework bump across `apps/web` and `apps/admin` is a
+   decision, not a QA-phase edit — see decisions.
+2. **The 2 skipped backend tests are `db-docs.spec.ts`**, which self-skips when `pg_dump` is absent
+   from the PATH — true here, where Postgres exists only as a container. Forced to run with
+   `PG_DUMP="docker exec -i eventseva-db pg_dump"` it *fails*, and the cause is not drift:
+   `core.autocrlf=true` leaves `database/schema.sql` and `tables.md` on disk with CRLF while
+   `pg_dump` emits LF. Compared with line endings normalised the two are identical (152,066 chars
+   on disk vs 147,771 built — exactly the CRLF count), so the committed docs **are** in step with
+   the migrations, `vendor_views` included. The spec is only runnable on an LF checkout.
+3. **The first backend run died in `globalSetup`** with `the database system is starting up` —
+   infrastructure, not product: no test executed and no assertion ran. The identical command passed
+   once `pg_isready` reported the socket accepting connections. Afterwards `pg_stat_activity` showed
+   **zero connections to `eventseva_test`**, no `Jest did not exit` and no open-handle warning, so
+   the pools closed cleanly.
+
+### 5.2 A defect no test could see, and the mechanism that closes it — 2026-11-17
+
+Driving the admin panel in a real browser (Edge via Playwright, against a live API and database)
+turned up something every suite in this repository was structurally unable to catch:
+**`GET /v1/admin/overdue-returns` answered 200 to a verifier**, who must get 403.
+
+The guard was in the source. Its tests were green. The *running server* did not have it:
+`apps/backend/dist/` was compiled on **2026-11-09**, the guard landed on **2026-11-13**, and
+`node dist/main.js` was serving four-day-old code. `verifier → /bookings` still returned 403,
+because that guard predates the build — which is what identified the cause rather than a regression.
+Jest compiles from source, so the suite was testing code the server was not running.
+
+**Production was never exposed** — the Dockerfile builds inside the image and `dist/` is gitignored,
+so containers and CI always compile from source. The exposure is the local `node dist/main.js` path.
+
+Six mechanisms now close it (detailed in `ADMIN_QA_REPORT.md` §3A.2): a freshness check
+(`scripts/check-dist.ts`), a `prestart` hook so **the server refuses to boot on stale output**, the
+container start routed through `pnpm start`, a CI build + `check:dist` before the suite, guards
+asserted off the **compiled** classes via their real Nest metadata key, and a regression test
+reproducing the four-day-stale scenario.
+
+Verified by execution: `test/dist-build.spec.ts` **7 passed**; `check:dist` exits 1 and `pnpm start`
+aborts with `ELIFECYCLE` when a source file is touched; and after a rebuild the live API returns
+**verifier → 403** on `/overdue-returns`, 403 on `/bookings`, 200 on `/media`, anonymous → 401.
+
 **A check pass 2's table was missing.** It ran the mobile app's tests but not its typecheck, and
 pass 2's own new `apps/customer/src/lib/idempotency-guard.test.ts` broke the latter: it imported
 `node:fs`/`node:path` and used `__dirname`, none of which exist for that app (`"types": ["jest"]`,

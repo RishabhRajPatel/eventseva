@@ -138,7 +138,44 @@ favicon) **exists**. No missing-file build failures await.
 
 ## 2. Phase 2 — build results
 
-### 2.1 Outcome
+### 2.0 Update — the SDK was installed, and the build now runs
+
+Everything from §2.1 down was written when this machine had no Android SDK. On your go-ahead it was
+installed, so that blocker is **cleared**:
+
+| Component | State |
+| --- | --- |
+| `cmdline-tools` | installed at `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\latest` |
+| SDK licences | all 8 accepted |
+| `platform-tools` | installed — **adb 1.0.41** |
+| `platforms;android-36` | installed (Expo SDK 58 compiles against 36) |
+| `build-tools;36.0.0` | installed |
+| `ndk;27.1.12297006` | **installing** — the New Architecture compiles native code, so it is required |
+| `ANDROID_HOME` / `ANDROID_SDK_ROOT` | set persistently for the user |
+
+**Where the build has got to.** With a valid `local.properties` the customer project now gets all
+the way through configuration and into **61 Gradle tasks** — React Native's plugins, Expo's
+autolinking and the dev-launcher plugin all apply cleanly. It then stopped on one thing: the
+Android Gradle Plugin tried to auto-install the NDK mid-build and that download failed
+(`InstallFailedException: Failed to install … ndk;27.1.12297006`), leaving a 1 MB stub. It is being
+installed properly with `sdkmanager` instead, after which the build resumes from there.
+
+So the standing position is: **no APK yet, and the remaining obstacle is a ~1 GB download, not
+anything about the apps.** No test case in §4 or §5 has been executed either way.
+
+**Two self-inflicted detours worth recording**, since both cost a full build cycle and both would
+cost you one too:
+
+1. `local.properties` was first written as `sdk.dir=C\:\Users\risha\...`. A Java properties file
+   treats `\` as an escape, so `\r` became a carriage return and the path was corrupted — surfacing
+   as the gloriously unhelpful *"The filename, directory name, or volume label syntax is
+   incorrect"* from `SdkLocator.validateSdkPath`, eight minutes into a build. Use forward slashes
+   (`sdk.dir=C:/Users/...`) or doubled backslashes.
+2. The Gradle wrapper's bootstrap has a hardcoded 10-second connect timeout that `GRADLE_OPTS`
+   cannot reach, and it kept timing out against Gradle's CDN. Fetching the distribution with `curl`
+   and invoking that Gradle directly sidesteps it entirely.
+
+### 2.1 Outcome at the time of the original audit
 
 | | Result |
 | --- | --- |
@@ -146,9 +183,9 @@ favicon) **exists**. No missing-file build failures await.
 | Partner debug APK | **not produced** |
 | Build artifacts | **none** |
 
-### 2.2 Why — no Android SDK on this machine
+### 2.2 Why — no Android SDK on this machine (now resolved, see §2.0)
 
-The configuration is *valid*; the toolchain is *absent*. Evidence, not inference:
+The configuration is *valid*; the toolchain was *absent*. Evidence, not inference:
 
 | Check | Finding |
 | --- | --- |
@@ -233,7 +270,8 @@ Ordered by what stops work soonest.
 
 | # | Blocker | Blocks | Needs |
 | --- | --- | --- | --- |
-| 1 | **No Android SDK / emulator / device** | all of Phase 2, 3, 4 | install (§2.5), or a physical phone + `adb` |
+| 1 | ~~No Android SDK~~ — **cleared** (§2.0); the build toolchain is installed and the build runs | — | NDK download to finish |
+| 1b | **No emulator image and no connected device** | all of Phases 3 and 4 | `sdkmanager "emulator" "system-images;android-36;google_apis;x86_64"` + an AVD, **or** a phone on USB |
 | 2 | **No EAS `projectId` in either app** | every cloud build and `eas submit` | your Expo account; `eas init` ×2 |
 | 3 | **Partner app has no `EXPO_PUBLIC_PAYMENTS`** | safe partner payment QA — see §3.1 | a two-line `eas.json` edit, your call |
 | 4 | **No `google-services.json`** in either app | every push-notification test case | Firebase console download ×2 |
