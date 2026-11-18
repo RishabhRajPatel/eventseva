@@ -14,6 +14,7 @@ import { newTotpSecret, totpAt } from '../src/admin/totp';
 import { CloudinaryService } from '../src/media/cloudinary.service';
 import { loadConfig } from '../src/config';
 import { PUSH_SENDER, type PushMessage, type PushResult, type PushSender } from '../src/push/push-sender';
+import { VendorViewsService } from '../src/analytics/vendor-views.service';
 
 /** Records pushes; tokens listed in `invalid` behave like uninstalled apps. */
 export class FakePushSender implements PushSender {
@@ -121,6 +122,12 @@ export async function createTestApp(): Promise<TestApp> {
     http,
     reset: async () => {
       sms.sent.length = 0;
+      // Opening a vendor's profile counts a view *after* the response has gone out, on purpose: a
+      // statistic must never be why a page is slow. That makes it the kind of straggler the comment
+      // on `truncateAll` describes — a write still holding row locks when the next test truncates —
+      // and fifteen suites open a profile. No run has been seen to lose that race, so this is
+      // insurance rather than a fix; it costs nothing when there is nothing in flight.
+      await app.get(VendorViewsService).flush();
       await truncateAll(db);
       for (const c of itemCategories) {
         await db.query(

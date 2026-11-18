@@ -17,6 +17,7 @@ import { enginePayBy } from '../engine/engine.service';
 import { releaseAll, renewAll, Unavailable } from '../engine/reservations';
 import { CashService } from './cash.service';
 import { SettingsService } from '../admin/settings.service';
+import { VendorViewsService } from '../analytics/vendor-views.service';
 import { daysBefore, refundPercentFrom } from '../engine/rules';
 import type { BookingTypeKey, CancellationPolicy, Need } from '../engine/types';
 import {
@@ -158,6 +159,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     private readonly trips: TripService,
     private readonly cash: CashService,
     private readonly settings: SettingsService,
+    private readonly vendorViews: VendorViewsService,
   ) {}
 
   onModuleInit() {
@@ -1000,7 +1002,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
    * row up again. Done separately, a booking could end up expired with its capacity still held and
    * nobody told, and nothing would ever retry it: the claim no longer matches.
    */
-  async sweep(now = new Date()): Promise<{ expired: number; completed: number; reminded: number; overdue: number }> {
+  async sweep(now = new Date()): Promise<{ expired: number; completed: number; reminded: number; overdue: number; prunedViews: number }> {
     // Every step runs whatever the one before it did, so a row the database keeps refusing cannot
     // hold up the payouts and reminders behind it. What failed is collected and thrown at the end.
     const failures: string[] = [];
@@ -1121,10 +1123,14 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     await this.step(failures, 'remind-unassigned-trips', () => this.trips.remindUnassigned(), 0);
     const reminded = await this.step(failures, 'event-reminders', () => this.sendReminders(now), 0);
     const overdue = await this.step(failures, 'overdue-return-reminders', () => this.remindOverdueReturns(), 0);
+    // Profile views past their retention window. It lives here because this is the app's only
+    // scheduler, not because it has anything to do with bookings; on every run but the first of a
+    // day it is one index probe that finds nothing.
+    const prunedViews = await this.step(failures, 'prune-vendor-views', () => this.vendorViews.prune(now), 0);
 
     // Each failure was already logged with its step; this makes the whole run count as failed.
     if (failures.length) throw new Error(`sweep: ${failures.length} step(s) failed — ${failures.join('; ')}`);
-    return { expired, completed, reminded, overdue };
+    return { expired, completed, reminded, overdue, prunedViews };
   }
 
   /**

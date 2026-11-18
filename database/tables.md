@@ -2,14 +2,14 @@
 
 # EventSeva database tables
 
-58 tables in PostgreSQL. Money is always in paise (₹1 = 100); `day` columns are India dates.
+59 tables in PostgreSQL. Money is always in paise (₹1 = 100); `day` columns are India dates.
 Table descriptions come from `COMMENT ON TABLE` in the migrations.
 
 ## Contents
 
 - **Accounts and login:** [users](#users), [otp_requests](#otp_requests), [sessions](#sessions), [device_tokens](#device_tokens), [admin_users](#admin_users)
 - **Catalogue:** [cities](#cities), [categories](#categories)
-- **Vendors:** [vendors](#vendors), [vendor_documents](#vendor_documents), [vendor_bank_accounts](#vendor_bank_accounts), [services](#services), [packages](#packages), [media](#media), [availability](#availability)
+- **Vendors:** [vendors](#vendors), [vendor_documents](#vendor_documents), [vendor_bank_accounts](#vendor_bank_accounts), [services](#services), [packages](#packages), [media](#media), [availability](#availability), [vendor_views](#vendor_views)
 - **Events and bookings:** [events](#events), [bookings](#bookings), [reviews](#reviews), [shortlists](#shortlists)
 - **Booking engine: resources, holds and changes:** [resources](#resources), [reservations](#reservations), [capacity_holds](#capacity_holds), [service_addons](#service_addons), [booking_addons](#booking_addons), [booking_inspections](#booking_inspections), [booking_charges](#booking_charges), [booking_changes](#booking_changes), [booking_events](#booking_events), [customer_licences](#customer_licences)
 - **Rental stock:** [item_categories](#item_categories), [inventory_items](#inventory_items), [booking_lines](#booking_lines), [inventory_movements](#inventory_movements)
@@ -404,6 +404,26 @@ Busy slots on a vendor's calendar: booked (held by an accepted booking) or block
 <details><summary>Rules and indexes</summary>
 
 - Check: `CHECK ((slot = ANY (ARRAY['full'::text, 'day'::text, 'night'::text])))`
+
+</details>
+
+### vendor_views
+
+Profile views, one row per vendor/day/viewer: row count is people, sum(hits) is views. Swept after 400 days.
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `vendor_id` | uuid | yes |  | primary key; → [vendors](#vendors).id |
+| `viewed_on` | date | yes |  | primary key |
+| `viewer_hash` | bytea | yes |  | primary key; Keyed, day-salted hash of the signed-in user or the caller address and browser. Not reversible and not comparable across days. |
+| `hits` | integer | yes | `1` | How many times that viewer opened the profile that day. |
+| `first_at` | timestamp with time zone | yes | `now()` |  |
+| `last_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK ((hits > 0))`
+- Index: `CREATE INDEX ON vendor_views USING btree (viewed_on)`
 
 </details>
 

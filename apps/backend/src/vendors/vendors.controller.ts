@@ -1,5 +1,6 @@
 import { Throttle } from '@nestjs/throttler';
-import { Controller, Get, Headers, HttpStatus, Param, ParseUUIDPipe, Query } from '@nestjs/common';
+import { Controller, Get, Headers, HttpStatus, Param, ParseUUIDPipe, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsInt, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { AppError } from '../common/errors';
@@ -7,6 +8,7 @@ import { Db } from '../db/db.service';
 import { pickLanguage } from '../catalog/catalog.controller';
 import { loadVendor } from './vendor.queries';
 import { PublicCache } from '../common/cache';
+import { VendorViewsService, viewerIdentity } from '../analytics/vendor-views.service';
 import { pointOf, ROAD_FACTOR, SQL_STRAIGHT_KM, travelBetween } from '../bookings/travel';
 
 /** `?area=Civil+Lines&area=Katra` arrives as an array; one of them arrives as a string. */
@@ -90,7 +92,10 @@ const TIE_BREAK = 'is_featured IS TRUE DESC, rating_avg DESC, rating_count DESC,
 /** Customer app: browse and open vendors. Only approved vendors exist here. */
 @Controller('v1/vendors')
 export class VendorsController {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly views: VendorViewsService,
+  ) {}
 
   @PublicCache(30)
   @Get()
@@ -193,9 +198,13 @@ export class VendorsController {
 
   @PublicCache(30)
   @Get(':id')
-  async get(@Param('id', ParseUUIDPipe) id: string, @Headers('accept-language') acceptLanguage?: string) {
+  async get(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request, @Headers('accept-language') acceptLanguage?: string) {
     const v = await loadVendor(this.db, id, pickLanguage(acceptLanguage), 'public');
     if (!v) throw new AppError('VENDOR_NOT_FOUND', 'This vendor is not available.', HttpStatus.NOT_FOUND);
+    // Counted after the vendor is known to exist, so a wrong id is a miss and not a view, and
+    // without waiting: the profile is already on its way out. The 30-second cache above means a
+    // customer flicking back and forth is one view, which is the number a vendor wants anyway.
+    this.views.recordQuietly(id, viewerIdentity(req.ip, req.get('user-agent')));
     return v;
   }
 }

@@ -64,6 +64,8 @@ import { AdminInvoicesController, InvoicesController, PartnerInvoicesController 
 import { AdminReportsController } from './admin/reports.controller';
 import { AdminSettingsController } from './admin/settings.controller';
 import { SettingsService } from './admin/settings.service';
+import { PartnerAnalyticsController } from './analytics/analytics.controller';
+import { VendorViewsService } from './analytics/vendor-views.service';
 
 @Controller()
 class HealthController {
@@ -107,6 +109,7 @@ class ConfigModule {}
     SocialController,
     ChatController,
     PartnerHomeController,
+    PartnerAnalyticsController,
     AdminOpsController,
     AdminCategoriesController,
     CouponsController,
@@ -180,6 +183,7 @@ class ConfigModule {}
     },
     { provide: LocalMediaService, inject: [CloudinaryService], useFactory: (c: CloudinaryService) => c as LocalMediaService },
     PushService,
+    VendorViewsService,
     CouponsService,
     FeaturedService,
     {

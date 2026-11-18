@@ -250,7 +250,8 @@ with the request (`POST /v1/bookings`, `POST /v1/engine-bookings`; not in a cart
 | `POST /v1/partner/bookings/:id/progress` | `{status: 'on_the_way'\|'reached', etaMinutes?}` → `Booking`. Confirmed bookings, on the event day or the evening before (`PROGRESS_NOT_ALLOWED` 409). Without `etaMinutes` the estimate is used. The customer gets a push and a chat line |
 | `GET /v1/partner/calendar?month=2026-11` | `{month, items: CalendarEntry[]}`; days not listed are free |
 | `POST /v1/partner/calendar/block` · `DELETE …/block` | `{day, slot}` → 204. `SLOT_TAKEN`, `DATE_IN_PAST`, `DATE_TOO_FAR` |
-| `GET /v1/partner/earnings?month=` | `Earnings` (Kamai screen) |
+| `GET /v1/partner/earnings?month=` | `Earnings` (Kamai screen). Counted by **event day**, because that is when a payout falls due |
+| `GET /v1/partner/analytics?from=&to=` | `VendorAnalytics`: profile views, enquiries, bookings, the funnel between them, a day-by-day series and the most booked services. Counted by **when each thing happened** — so its money figures and `Earnings` are different questions, and `moneyBasis: 'booked'` says which this is. Defaults to the last 30 days; `VALIDATION` 400 for a backwards range, a `to` in the future, or more than 366 days. `views.views` is opens, `views.viewerDays` is people counted once a day (they cannot be joined across days — the hash standing in for a viewer is salted with the date) |
 | `GET /v1/partner/featured` | `FeaturedOverview`: current featured end date, plans (7 days ₹499 and 30 days ₹1,499 by default, set by admin), history |
 | `POST /v1/partner/featured/plans/:planId/order` | → `FeaturedOrder` for the Razorpay checkout. Live vendors only (`VENDOR_NOT_ACTIVE`) |
 | `POST /v1/partner/featured/verify` | `{razorpayOrderId, razorpayPaymentId, razorpaySignature}` → `FeaturedOverview`. Days add on top of any current featured period |

@@ -68,6 +68,7 @@ function ProfileBody({ vendor }: { vendor: OwnVendor }) {
       testID: 'menu-inventory',
     },
     { icon: 'rupee', label: t('profile.earnings'), value: dashboard.data ? t('profile.thisMonth', { amount: rupees(dashboard.data.monthEarningsPaise) }) : undefined, onPress: () => router.push('/earnings'), testID: 'menu-earnings' },
+    { icon: 'eye', label: t('profile.analytics'), onPress: () => router.push('/analytics'), testID: 'menu-analytics' },
     {
       icon: 'search',
       label: t('profile.featured'),

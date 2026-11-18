@@ -2323,6 +2323,38 @@ CREATE TABLE public.vendor_documents (
 COMMENT ON TABLE public.vendor_documents IS 'Private ID documents (Aadhaar, PAN, GST, shop photo) for verification; only the last 4 Aadhaar digits are stored.';
 
 --
+-- Name: vendor_views; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.vendor_views (
+    vendor_id uuid NOT NULL,
+    viewed_on date NOT NULL,
+    viewer_hash bytea NOT NULL,
+    hits integer DEFAULT 1 NOT NULL,
+    first_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT vendor_views_hits_check CHECK ((hits > 0))
+);
+
+--
+-- Name: TABLE vendor_views; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.vendor_views IS 'Profile views, one row per vendor/day/viewer: row count is people, sum(hits) is views. Swept after 400 days.';
+
+--
+-- Name: COLUMN vendor_views.viewer_hash; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.vendor_views.viewer_hash IS 'Keyed, day-salted hash of the signed-in user or the caller address and browser. Not reversible and not comparable across days.';
+
+--
+-- Name: COLUMN vendor_views.hits; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.vendor_views.hits IS 'How many times that viewer opened the profile that day.';
+
+--
 -- Name: vendors; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3077,6 +3109,13 @@ ALTER TABLE ONLY public.vendor_documents
     ADD CONSTRAINT vendor_documents_pkey PRIMARY KEY (id);
 
 --
+-- Name: vendor_views vendor_views_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_views
+    ADD CONSTRAINT vendor_views_pkey PRIMARY KEY (vendor_id, viewed_on, viewer_hash);
+
+--
 -- Name: vendors vendors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3607,6 +3646,12 @@ CREATE INDEX system_alerts_open_idx ON public.system_alerts USING btree (created
 --
 
 CREATE INDEX vendor_documents_vendor_id_created_at_idx ON public.vendor_documents USING btree (vendor_id, created_at DESC);
+
+--
+-- Name: vendor_views_by_day; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX vendor_views_by_day ON public.vendor_views USING btree (viewed_on);
 
 --
 -- Name: vendors_area_trgm_idx; Type: INDEX; Schema: public; Owner: -
@@ -4265,6 +4310,13 @@ ALTER TABLE ONLY public.vendor_documents
 
 ALTER TABLE ONLY public.vendor_documents
     ADD CONSTRAINT vendor_documents_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id);
+
+--
+-- Name: vendor_views vendor_views_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_views
+    ADD CONSTRAINT vendor_views_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE CASCADE;
 
 --
 -- Name: vendors vendors_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -

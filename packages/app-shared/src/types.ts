@@ -544,6 +544,39 @@ export interface Earnings {
   }>;
 }
 
+/**
+ * A vendor's own numbers over a date range (`GET /v1/partner/analytics`).
+ *
+ * Everything is keyed on the day the thing happened — the profile was opened, the enquiry arrived,
+ * the booking was made — which is why the money here is not `Earnings`. That report keys off the
+ * event day, because that is when a payout falls due; `moneyBasis` says which one this is.
+ */
+export interface VendorAnalytics {
+  from: string;
+  to: string;
+  days: number;
+  views: {
+    /** Times the profile was opened. */
+    views: number;
+    /**
+     * People, counted once a day: somebody who came back on Tuesday is two. They cannot be joined
+     * up, because the hash standing in for a viewer is salted with the date on purpose.
+     */
+    viewerDays: number;
+  };
+  /** Conversations a customer opened, dated by their first message. */
+  enquiries: number;
+  bookings: { made: number; requested: number; accepted: number; confirmed: number; completed: number; cancelled: number };
+  /** `booked`: the money is for the bookings *made* in this window, not the payouts due in it. */
+  moneyBasis: 'booked';
+  grossPaise: number;
+  payoutPaise: number;
+  /** Each step as a share of the one before it; `null` when there is nothing to divide by. */
+  funnel: { viewerDays: number; enquiries: number; bookings: number; enquiryPercent: number | null; bookingPercent: number | null };
+  daily: Array<{ day: string; viewers: number; views: number; enquiries: number; bookings: number }>;
+  topServices: Array<{ id: string; title: string; bookings: number; payoutPaise: number }>;
+}
+
 // ---- vendor bank account (payouts) ----
 
 /** GET/PUT /v1/partner/bank-account → { account }. Only the last 4 digits ever come back. */

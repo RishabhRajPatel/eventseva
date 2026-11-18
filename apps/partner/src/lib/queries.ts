@@ -18,6 +18,7 @@ import type {
   OwnVendor,
   PartnerDashboard,
   Review,
+  VendorAnalytics,
 } from '@eventseva/app-shared';
 import { api } from './api';
 import { isVendorMissing } from './errors';
@@ -35,6 +36,7 @@ export const keys = {
   booking: (id: string) => ['booking', id] as const,
   calendar: (month: string) => ['calendar', month] as const,
   earnings: (month: string) => ['earnings', month] as const,
+  analytics: (from: string, to: string) => ['analytics', from, to] as const,
   conversations: ['conversations'] as const,
   messages: (id: string) => ['messages', id] as const,
   reviews: ['reviews'] as const,
@@ -107,6 +109,15 @@ export function useCalendar(month: string) {
 
 export function useEarnings(month: string) {
   return useQuery({ queryKey: keys.earnings(month), queryFn: () => api.get<Earnings>('/v1/partner/earnings', { month }), staleTime: STALE.profile });
+}
+
+/** Views, enquiries, bookings and what they came to, over a date range. */
+export function useAnalytics(from: string, to: string) {
+  return useQuery({
+    queryKey: keys.analytics(from, to),
+    queryFn: () => api.get<VendorAnalytics>('/v1/partner/analytics', { from, to }),
+    staleTime: STALE.profile,
+  });
 }
 
 export function useConversations(poll = false) {

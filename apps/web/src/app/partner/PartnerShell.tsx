@@ -27,6 +27,7 @@ const LINKS = [
   { href: '/partner/calendar', key: 'web.nav.calendar' },
   { href: '/partner/inventory', key: 'web.nav.inventory' },
   { href: '/partner/earnings', key: 'web.nav.earnings' },
+  { href: '/partner/analytics', key: 'web.nav.analytics' },
   { href: '/partner/photos', key: 'web.nav.photos' },
   { href: '/partner/business', key: 'web.nav.business' },
 ] as const;
