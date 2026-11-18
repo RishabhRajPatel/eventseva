@@ -148,7 +148,13 @@ export class AdminOpsController {
   /**
    * Rentals and vehicles that should already be back, latest first. Until one is closed its stock
    * cannot be re-let and the customer's deposit stays held, so support chases these by hand.
+   *
+   * Support and finance only: the rows carry the customer's name and phone number, and chasing a
+   * late return is their job, not a verifier's. The panel has always shown the page to just these
+   * two (`apps/admin/src/lib/roles.ts`) — this route carried no `@AdminRoles` at all, so until now
+   * that was a decision the menu made and the server did not.
    */
+  @AdminRoles('support', 'finance')
   @Get('overdue-returns')
   async overdueReturns() {
     const { rows } = await this.db.query(
