@@ -9,6 +9,17 @@ export function mockApiModule() {
     'engineServices', 'bundles', 'engineQuote', 'requestEngine', 'checkoutQuote', 'checkout', 'licence', 'saveLicence', 'signLicencePhoto', 'signAnswerUpload', 'answerFile', 'trip', 'ackInspection',
     'changes', 'requestChange', 'cancelChange', 'invoice', 'cash', 'handoverCode',
     'cancelPreview', 'money', 'serviceDay', 'checkoutView', 'checkoutPay', 'checkoutPayVerify', 'checkoutDevPay',
+    // planning (Phase A)
+    'budget', 'addBudgetCategory', 'updateBudgetCategory', 'deleteBudgetCategory',
+    'expenses', 'addExpense', 'updateExpense', 'deleteExpense',
+    'checklist', 'seedChecklist', 'addTask', 'updateTask', 'deleteTask',
+    // discovery (Phase B)
+    'compareVendors', 'inspirationCategories', 'inspiration', 'inspirationItem',
+    'savedInspiration', 'saveInspiration', 'unsaveInspiration',
+    // delivery & pickup (Phase D)
+    'deliveries',
+    // damage & loss (Phase E)
+    'damageReports', 'answerDamageReport',
   ];
   return {
     api: Object.fromEntries(names.map((n) => [n, jest.fn(() => new Promise(() => undefined))])),

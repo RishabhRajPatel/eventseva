@@ -45,7 +45,9 @@ describe('translations', () => {
 
   test('Hindi text is written in Devanagari', () => {
     // Brand names, numbers and the "English" option may stay in Latin script.
-    const allowedLatin = new Set(['search.rating4', 'language.english', 'language.subtitle', 'language.noteOther', 'book.priceTimes', 'slots.day.hours', 'slots.night.hours', 'payment.methods.upi']);
+    const allowedLatin = new Set(['search.rating4', 'language.english', 'language.subtitle', 'language.noteOther', 'book.priceTimes', 'slots.day.hours', 'slots.night.hours', 'payment.methods.upi',
+      // Interpolations only: there is no Hindi in either of these to write.
+      'delivery.between', 'damage.qtyOf']);
     const latinOnly = Object.entries(hiKeys).filter(([k, v]) => !allowedLatin.has(k) && !/[ऀ-ॿ]/.test(v));
     expect(latinOnly).toEqual([]);
   });

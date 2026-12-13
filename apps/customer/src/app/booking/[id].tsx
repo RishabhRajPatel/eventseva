@@ -23,6 +23,8 @@ import { ProgressBanner, TripCard } from '../../components/TripCard';
 import { CardsSkeleton } from '../../components/Skeleton';
 import { ErrorState } from '../../components/States';
 import { openLink } from '../../lib/links';
+import { DamageSection } from '../../components/DamageSection';
+import { DeliverySection } from '../../components/DeliverySection';
 import { RentalSection } from '../../components/RentalSection';
 import { CarTripSection } from '../../components/CarTripSection';
 import { HandoverCodeCard, showsHandoverCode } from '../../components/HandoverCodeCard';
@@ -97,6 +99,8 @@ export default function BookingScreen() {
       {b.payMode === 'cash' ? <CashBookingCard booking={b} /> : null}
       {showsHandoverCode(b) ? <HandoverCodeCard booking={b} /> : null}
       {b.bookingType === 'rental' ? <RentalSection booking={b} /> : null}
+      {b.bookingType === 'rental' ? <DeliverySection booking={b} /> : null}
+      {b.bookingType === 'rental' ? <DamageSection booking={b} /> : null}
       {b.bookingType === 'transport' ? <CarTripSection booking={b} /> : null}
       <AnswersCard booking={b} />
       {b.addons?.length ? (
