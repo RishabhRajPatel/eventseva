@@ -20,6 +20,8 @@ import { RequestActions } from './RequestActions';
 import { TripCard } from './TripCard';
 import { Txt } from './Txt';
 import { openLink } from '../lib/links';
+import { DamagePanel } from './DamagePanel';
+import { DeliveryPanel } from './DeliveryPanel';
 import { RentalPanel } from './RentalPanel';
 import { ChangesPanel } from './ChangesPanel';
 import { EngineDetails } from './EngineDetails';
@@ -87,6 +89,8 @@ export function BookingDetail({ booking, now }: { booking: Booking; now: number 
       <TripCard booking={booking} />
 
       {booking.bookingType === 'rental' ? <RentalPanel booking={booking} /> : null}
+      {booking.bookingType === 'rental' ? <DeliveryPanel booking={booking} /> : null}
+      {booking.bookingType === 'rental' ? <DamagePanel booking={booking} /> : null}
       {booking.bookingType === 'transport' ? <TripPanel booking={booking} /> : null}
       <EngineDetails booking={booking} />
       <ChangesPanel booking={booking} />

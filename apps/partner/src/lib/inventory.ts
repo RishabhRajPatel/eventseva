@@ -1,8 +1,11 @@
 // Rental items (tent, furniture, utensils …): server reads as React Query hooks, the keys mutations
 // invalidate, and the small pure helpers the screens share.
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, type QueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
-import type { InventoryItem, ItemCategory, ItemCondition, ItemQuality, Language, RentalSettings, RentalView, StockMovement } from '@eventseva/app-shared';
+import type {
+  InventoryItem, ItemCategory, ItemCondition, ItemQuality, Language, RentalSettings, RentalView,
+  StockAction, StockHistory, StockMovement, StockSummary, StockUtilisation,
+} from '@eventseva/app-shared';
 import { api } from './api';
 import { STALE } from './queries';
 
@@ -15,6 +18,8 @@ export const inventoryKeys = {
   list: (q: string, categoryId: string | null) => ['inventory', 'list', q, categoryId] as const,
   item: (id: string) => ['inventory', 'item', id] as const,
   movements: (id: string) => ['inventory', 'movements', id] as const,
+  summary: (on: string | null) => ['inventory', 'summary', on] as const,
+  utilisation: (id: string) => ['inventory', 'utilisation', id] as const,
   categories: ['inventory', 'categories'] as const,
   settings: ['inventory', 'settings'] as const,
   rental: (bookingId: string) => ['rental', bookingId] as const,
@@ -39,10 +44,42 @@ export function useInventoryItem(id: string | null) {
   });
 }
 
+/**
+ * One item's stock history, a page at a time.
+ *
+ * The cursor comes back from the server and is passed back untouched — the screen never computes an
+ * offset of its own, so a movement recorded while the vendor is scrolling cannot shift a page and
+ * hide a row behind it.
+ */
 export function useMovements(id: string | null) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: inventoryKeys.movements(id ?? 'new'),
-    queryFn: async () => (await api.get<{ items: StockMovement[] }>(`/v1/partner/inventory/${id}/movements`)).items,
+    queryFn: ({ pageParam }) =>
+      api.get<StockHistory>(`/v1/partner/inventory/${id}/movements`, { limit: '25', ...(pageParam ? { cursor: pageParam } : {}) }),
+    initialPageParam: '' as string,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    enabled: !!id,
+    staleTime: STALE.list,
+  });
+}
+
+/**
+ * The whole yard in one request. `on` names the moment the five numbers describe; left out they
+ * describe right now, which for a vendor with everything booked for next week is not the same thing.
+ */
+export function useStockSummary(on: string | null = null) {
+  return useQuery({
+    queryKey: inventoryKeys.summary(on),
+    queryFn: () => api.get<StockSummary>('/v1/partner/inventory/summary', on ? { on } : {}),
+    staleTime: STALE.list,
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function useUtilisation(id: string | null) {
+  return useQuery({
+    queryKey: inventoryKeys.utilisation(id ?? 'new'),
+    queryFn: () => api.get<StockUtilisation>(`/v1/partner/inventory/${id}/utilisation`),
     enabled: !!id,
     staleTime: STALE.list,
   });
@@ -94,14 +131,74 @@ export function intOrNull(text: string): number | null {
   return v ? Number(v) : null;
 }
 
-/** What the form checks before sending (the server checks again). */
-export function checkStock(total: number | null, repair: number | null, min: number | null, max: number | null, minDays: number | null, maxDays: number | null) {
+/** What the form checks before sending (the server checks again, and is the one that decides). */
+export function checkStock(
+  total: number | null,
+  damaged: number | null,
+  maintenance: number | null,
+  min: number | null,
+  max: number | null,
+  minDays: number | null,
+  maxDays: number | null,
+) {
+  const outOfUse = (damaged ?? 0) + (maintenance ?? 0);
   return {
     total: total === null ? 'required' : null,
-    repair: repair !== null && total !== null && repair > total ? 'repairTooMany' : null,
+    repair: total !== null && outOfUse > total ? 'repairTooMany' : null,
     qty: min !== null && max !== null && max < min ? 'maxBelowMin' : null,
     days: minDays !== null && maxDays !== null && maxDays < minDays ? 'maxBelowMin' : minDays !== null && (minDays < 1 || minDays > 60) ? 'daysRange' : null,
   };
+}
+
+// ---------- stock actions ----------
+
+/**
+ * What the item screen offers, in the order a vendor walks through them. A recount and a write-off
+ * both need a reason before the server will take them — the screen asks for it rather than letting
+ * the request go and come back refused.
+ */
+export const STOCK_ACTIONS = [
+  { action: 'add', needsNote: false },
+  { action: 'remove', needsNote: false },
+  { action: 'damage', needsNote: false },
+  { action: 'repair', needsNote: false },
+  { action: 'maintenance', needsNote: false },
+  { action: 'service', needsNote: false },
+  { action: 'write_off', needsNote: true },
+  { action: 'adjust', needsNote: true },
+] as const satisfies readonly { action: StockAction; needsNote: boolean }[];
+
+/**
+ * How many units this action can move at most, given where the item's stock currently stands.
+ * Returning null means the action does not take a quantity from a pool (adding stock, or naming a
+ * counted total), so there is nothing to cap it at beyond the server's own limit.
+ */
+export function stockCeiling(action: StockAction, item: Pick<InventoryItem, 'totalQty' | 'damagedQty' | 'maintenanceQty'>): number | null {
+  const working = item.totalQty - item.damagedQty - item.maintenanceQty;
+  switch (action) {
+    case 'add':
+    case 'adjust':
+      return null;
+    case 'remove':
+    case 'damage':
+    case 'maintenance':
+      return working;
+    case 'repair':
+    case 'write_off':
+      return item.damagedQty;
+    case 'service':
+      return item.maintenanceQty;
+  }
+}
+
+/**
+ * One history row in words: "Damaged 3 — 0 → 3". The before and after are only shown when the row
+ * has them; a reservation moves no bucket, and rows written before the ledger learned to record
+ * them genuinely do not know.
+ */
+export function movementLabel(t: TFunction, m: Pick<StockMovement, 'kind' | 'qty' | 'prevQty' | 'newQty'>) {
+  const what = t(`inventory.moves.${m.kind}`, { n: m.qty });
+  return m.prevQty === null || m.newQty === null ? what : `${what} · ${m.prevQty} → ${m.newQty}`;
 }
 
 /** Where a rental booking is, in the vendor's next step. */

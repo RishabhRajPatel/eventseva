@@ -41,6 +41,7 @@ export const keys = {
   messages: (id: string) => ['messages', id] as const,
   reviews: ['reviews'] as const,
   notifications: ['notifications'] as const,
+  notificationPrefs: ['notification-prefs'] as const,
   complaints: ['complaints'] as const,
   media: ['media'] as const,
   documents: ['documents'] as const,
@@ -162,6 +163,25 @@ export function useNotifications() {
     queryKey: keys.notifications,
     queryFn: () => api.get<NotificationPage>('/v1/notifications'),
     refetchInterval: 60_000,
+  });
+}
+
+export interface NotificationPrefs {
+  announcements: boolean;
+  /** The kinds that keep arriving either way, named so the screen does not have to guess. */
+  alwaysOn: string[];
+}
+
+/**
+ * Phase H. Whether this vendor wants EventSeva's announcements.
+ *
+ * Announcements only — a booking, a payment or a handover message is the service they signed up
+ * for rather than a campaign, and switching this off does not touch them.
+ */
+export function useNotificationPrefs() {
+  return useQuery({
+    queryKey: keys.notificationPrefs,
+    queryFn: () => api.get<NotificationPrefs>('/v1/me/notification-preferences'),
   });
 }
 

@@ -32,7 +32,12 @@ export default function Inventory() {
       title={t('inventory.title')}
       refreshing={items.isRefetching}
       onRefresh={() => void items.refetch()}
-      right={<LinkButton testID="rental-settings" label={t('inventory.settings')} onPress={() => router.push('/rental-settings')} />}
+      right={
+        <View style={styles.actions}>
+          <LinkButton testID="inventory-stock" label={t('stock.title')} onPress={() => router.push('/inventory/stock')} />
+          <LinkButton testID="rental-settings" label={t('inventory.settings')} onPress={() => router.push('/rental-settings')} />
+        </View>
+      }
       footer={<Button testID="add-item" size="lg" icon="plus" label={t('inventory.add')} onPress={() => router.push('/inventory/new')} />}
       testID="inventory"
     >
@@ -114,6 +119,7 @@ function ItemCard({ item }: { item: InventoryItem }) {
 }
 
 const styles = StyleSheet.create({
+  actions: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   chips: { flexDirection: 'row', gap: space.sm, paddingVertical: space.xs },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   thumb: { width: 64, height: 64, borderRadius: radius.md, backgroundColor: c.lilac, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },

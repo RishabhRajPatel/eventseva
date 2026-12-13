@@ -1,6 +1,20 @@
 // Runs after the test framework: leave no toast, dialog or upload behind between tests.
 // Everything is required lazily, so a test file's own jest.mock (haptics, image manipulator…) still applies.
-import { act } from '@testing-library/react-native';
+import { act, configure } from '@testing-library/react-native';
+
+/**
+ * How long `findBy*` and `waitFor` wait before giving up.
+ *
+ * The library's default is one second, which is generous on an idle machine and not on a busy one:
+ * with the suite spread across workers, a screen that waits on two queries can take longer than
+ * that to settle, and the test fails with "unable to find" for a screen that was only slow. The
+ * symptom is a suite that is green with `--runInBand` and red without it, on a machine that was
+ * doing something else — which is a report about the host, not about the app.
+ *
+ * Jest's own per-test timeout (30s, in package.json) is still the real deadline, so a genuinely
+ * stuck screen still fails; it just fails for the right reason.
+ */
+configure({ asyncUtilTimeout: 5_000 });
 
 afterEach(async () => {
   await act(async () => {

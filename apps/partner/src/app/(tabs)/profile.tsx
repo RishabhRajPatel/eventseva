@@ -67,7 +67,10 @@ function ProfileBody({ vendor }: { vendor: OwnVendor }) {
       onPress: () => router.push('/inventory'),
       testID: 'menu-inventory',
     },
+    { icon: 'car', label: t('delivery.title'), onPress: () => router.push('/deliveries'), testID: 'menu-deliveries' },
+    { icon: 'alert', label: t('damage.title'), onPress: () => router.push('/damage'), testID: 'menu-damage' },
     { icon: 'rupee', label: t('profile.earnings'), value: dashboard.data ? t('profile.thisMonth', { amount: rupees(dashboard.data.monthEarningsPaise) }) : undefined, onPress: () => router.push('/earnings'), testID: 'menu-earnings' },
+    { icon: 'dashboard', label: t('finance.title'), onPress: () => router.push('/finance'), testID: 'menu-finance' },
     { icon: 'eye', label: t('profile.analytics'), onPress: () => router.push('/analytics'), testID: 'menu-analytics' },
     {
       icon: 'search',
