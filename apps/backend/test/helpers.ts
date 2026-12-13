@@ -77,7 +77,14 @@ export interface TestApp {
  * deadlock loses. The straggler finishes in milliseconds, and the second attempt gets the lock.
  */
 async function truncateAll(db: Db): Promise<void> {
-  const TABLES = 'otp_requests, sessions, users, admin_users, webhook_events';
+  // `CASCADE` reaches everything with a foreign key into these, which is almost everything.
+  //
+  // `risk_signals` is the exception and has to be named: its subject is polymorphic (a user *or* a
+  // vendor), so it carries no foreign key at all and CASCADE never finds it. Left out, signals
+  // survived `reset()` while the people they were about did not — and the next test's detector run
+  // opened cases against vendors that no longer existed. Any future table that identifies its
+  // subject by id-without-a-reference needs adding here for the same reason.
+  const TABLES = 'otp_requests, sessions, users, admin_users, webhook_events, risk_signals';
   for (let attempt = 0; ; attempt++) {
     try {
       await db.tx(async (client) => {

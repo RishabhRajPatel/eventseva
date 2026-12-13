@@ -1,6 +1,7 @@
 import { Controller, Get, Global, INestApplication, Module, ValidationPipe } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ActorInterceptor, requestIdMiddleware } from './db/actor';
+import { callerTracker } from './common/caller-tracker';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import compression from 'compression';
 import helmet from 'helmet';
@@ -57,6 +58,11 @@ import { AdminResourcesController, AdminServiceConfigController, PartnerEngineCa
 import { EngineService } from './engine/engine.service';
 import { InventoryService } from './inventory/inventory.service';
 import { FulfilmentService } from './inventory/fulfilment.service';
+import { StockService } from './inventory/stock.service';
+import { DeliveryService } from './delivery/delivery.service';
+import { DamageService } from './damage/damage.service';
+import { AdminDamageController, CustomerDamageController, PartnerDamageController } from './damage/damage.controller';
+import { CustomerDeliveryController, DriverController, DriverGuard, PartnerDeliveryController } from './delivery/delivery.controller';
 import { AdminRentalController, PartnerInventoryController, PartnerRentalController, RentalsController } from './inventory/inventory.controller';
 import { createGateway, PAYMENT_GATEWAY } from './payments/gateway';
 import { InvoicesService } from './payments/invoices.service';
@@ -65,6 +71,26 @@ import { AdminReportsController } from './admin/reports.controller';
 import { AdminSettingsController } from './admin/settings.controller';
 import { SettingsService } from './admin/settings.service';
 import { PartnerAnalyticsController } from './analytics/analytics.controller';
+import { FinanceService } from './finance/finance.service';
+import { CommissionService } from './commission/commission.service';
+import { AdminCommissionController } from './commission/commission.controller';
+import { AdminLookupController } from './admin/lookup.controller';
+import { DisputesService } from './disputes/disputes.service';
+import { AdminDisputesController, CustomerDisputesController, PartnerDisputesController } from './disputes/disputes.controller';
+import { RefundRequestsService } from './refunds/refund-requests.service';
+import { RiskService } from './risk/risk.service';
+import { AdminRiskController } from './risk/risk.controller';
+import { AdminRiskScanController } from './risk/risk-scan.controller';
+import { RevenueService } from './insights/revenue.service';
+import { PerformanceService } from './insights/performance.service';
+import { AdminRevenueController } from './insights/revenue.controller';
+import { AdminPerformanceController } from './insights/performance.controller';
+import { BroadcastsService } from './broadcasts/broadcasts.service';
+import { AdminBroadcastsController, NotificationPreferencesController } from './broadcasts/broadcasts.controller';
+import { AdminRefundRequestsController, CustomerRefundRequestsController, PartnerRefundRequestsController } from './refunds/refund-requests.controller';
+import { PartnerFinanceController } from './finance/finance.controller';
+import { PlanningController } from './planning/planning.controller';
+import { AdminInspirationController, InspirationController, SavedInspirationController, VendorCompareController } from './discovery/discovery.controller';
 import { VendorViewsService } from './analytics/vendor-views.service';
 
 @Controller()
@@ -91,7 +117,28 @@ class ConfigModule {}
     ThrottlerModule.forRootAsync({
       imports: [ConfigModule],
       inject: [CONFIG],
-      useFactory: (config: AppConfig) => [{ ttl: 60_000, limit: config.rateLimitPerMin }],
+      useFactory: (config: AppConfig) => [
+        { ttl: 60_000, limit: config.rateLimitPerMin },
+        /**
+         * `gate`: for the handful of endpoints where the budget belongs to the **caller** rather
+         * than to the address they called from — the driver typing the customer's code at the gate
+         * being the one that matters. Two drivers sharing a lorry's hotspot, or a whole fleet behind
+         * one carrier NAT, are one IP; keyed that way, the first driver to arrive spends the budget
+         * and the second is locked out of a gate they are standing at.
+         *
+         * Keyed on the bearer token (hashed — the raw token must not become a storage key), so each
+         * logged-in driver gets their own. No token means nothing to key on: an unauthenticated
+         * caller falls back to the address, which is what the OTP endpoints want anyway.
+         *
+         * `default` still applies on top. This narrows, it never widens.
+         */
+        {
+          name: 'gate',
+          ttl: 60_000,
+          limit: config.rateLimitPerMin,
+          getTracker: callerTracker,
+        },
+      ],
     }),
   ],
   controllers: [
@@ -110,6 +157,26 @@ class ConfigModule {}
     ChatController,
     PartnerHomeController,
     PartnerAnalyticsController,
+    PartnerFinanceController,
+    AdminCommissionController,
+    AdminLookupController,
+    AdminDisputesController,
+    CustomerDisputesController,
+    PartnerDisputesController,
+    AdminBroadcastsController,
+    NotificationPreferencesController,
+    AdminRevenueController,
+    AdminPerformanceController,
+    AdminRiskController,
+    AdminRiskScanController,
+    AdminRefundRequestsController,
+    CustomerRefundRequestsController,
+    PartnerRefundRequestsController,
+    PlanningController,
+    VendorCompareController,
+    InspirationController,
+    SavedInspirationController,
+    AdminInspirationController,
     AdminOpsController,
     AdminCategoriesController,
     CouponsController,
@@ -139,6 +206,12 @@ class ConfigModule {}
     AdminReportsController,
     AdminSettingsController,
     PartnerInventoryController,
+    PartnerDeliveryController,
+    PartnerDamageController,
+    CustomerDamageController,
+    AdminDamageController,
+    DriverController,
+    CustomerDeliveryController,
     PartnerRentalController,
     RentalsController,
     AdminRentalController,
@@ -172,6 +245,18 @@ class ConfigModule {}
     InvoicesService,
     InventoryService,
     FulfilmentService,
+    StockService,
+    DeliveryService,
+    DamageService,
+    FinanceService,
+    CommissionService,
+    DisputesService,
+    RefundRequestsService,
+    RiskService,
+    RevenueService,
+    BroadcastsService,
+    PerformanceService,
+    DriverGuard,
     RefundsService,
     PaymentEventsService,
     // While developing, uploads are written to this server's disk; everything that injects

@@ -176,7 +176,9 @@ export async function renewAll(q: Queryable, needs: Need[], h: Holding) {
 
 export async function releaseAll(q: Queryable, bookingId: string) {
   await q.query(`UPDATE reservations SET status = 'released' WHERE booking_id = $1 AND status IN ('hold', 'active')`, [bookingId]);
-  await q.query(`UPDATE capacity_holds SET status = 'released' WHERE booking_id = $1 AND status IN ('hold', 'active')`, [bookingId]);
+  // `released_at` is what lets the stock history say when the units came back to the pool; without
+  // it a vendor's history shows a booking taking 20 chairs and never giving them up.
+  await q.query(`UPDATE capacity_holds SET status = 'released', released_at = now() WHERE booking_id = $1 AND status IN ('hold', 'active')`, [bookingId]);
 }
 
 /** Moves a booking's live holds to a new time range (extension / reschedule) or fails without changing anything. */

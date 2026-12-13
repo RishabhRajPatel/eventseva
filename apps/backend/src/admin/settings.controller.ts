@@ -7,6 +7,7 @@ import type { CancellationPolicy } from '../engine/types';
 import { Admin, AdminContext, AdminGuard, AdminRoles } from './admin-auth';
 import { StepUp } from './admin-2fa';
 import { SettingsService } from './settings.service';
+import { writeAudit } from './audit';
 
 class UpdateSettingsDto {
   @IsOptional() @IsInt() @Min(1) @Max(100) advancePercent?: number;
@@ -90,11 +91,7 @@ export class AdminSettingsController {
         [after.advancePercent, after.commissionPercent, after.cashDuesLimitPaise, JSON.stringify(after.cancellation),
           after.name, after.address, after.gstin, admin.adminId],
       );
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after)
-         VALUES ($1, 'settings.update', 'settings', '1', $2, $3)`,
-        [admin.adminId, before, after],
-      );
+      await writeAudit(client, admin.adminId, 'settings.update', 'settings', '1', before, after);
       return after;
     });
 

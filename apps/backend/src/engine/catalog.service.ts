@@ -12,6 +12,7 @@ import { lockPool, peakUsed, RESOURCE_COUNT } from './reservations';
 import { recordConfigChange } from './config-history';
 import { allQuestions, checkEventTypes, checkPlans, checkVendorQuestions, pickPlan } from './service-config';
 import type { BookingTypeKey, CategoryTemplate, FieldDef, Pricing, RatePlan, ResourceKind, RuleSet } from './types';
+import { writeAudit } from '../admin/audit';
 
 export const MAX_ENGINE_SERVICES = 30;
 export const MAX_RESOURCES = 300;
@@ -387,9 +388,8 @@ export class EngineCatalogService {
         `UPDATE services SET is_active = $2, admin_disabled_at = CASE WHEN $2 THEN NULL ELSE now() END, admin_disabled_reason = CASE WHEN $2 THEN NULL ELSE $3 END WHERE id = $1`,
         [id, active, why],
       );
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, $2, 'service', $3, $4, $5)`,
-        [adminId, active ? 'service.enable' : 'service.disable', id, { active: s.is_active }, { active, reason: why }],
+      await writeAudit(client,
+        adminId, active ? 'service.enable' : 'service.disable', 'service', id, { active: s.is_active }, { active, reason: why },
       );
       await notify(client, s.user_id, 'service_status', active
         ? { en: { title: 'Service back on EventSeva', body: `${s.title} can be booked again.` }, hi: { title: 'सेवा फिर से चालू', body: `${s.title} फिर से बुक हो सकती है।` } }
@@ -633,9 +633,8 @@ export class EngineCatalogService {
       }
       const status = decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'suspended';
       await client.query(`UPDATE resources SET verification = $2, reject_reason = $3, updated_at = now() WHERE id = $1`, [id, status, decision === 'approve' ? null : reason!.trim()]);
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, $2, 'resource', $3, $4, $5)`,
-        [adminId, `resource.${decision}`, id, { verification: r.verification }, { verification: status, reason: reason ?? null }],
+      await writeAudit(client,
+        adminId, `resource.${decision}`, 'resource', id, { verification: r.verification }, { verification: status, reason: reason ?? null },
       );
       // A driver taken off the road is one fewer in the vendor's pool, and trips are booked against
       // that pool rather than against any one driver, so the vendor can be left owing more trips

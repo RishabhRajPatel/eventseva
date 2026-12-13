@@ -4,6 +4,7 @@
 // engine's holds renewed, activated and released at each step.
 import { CashService } from '../bookings/cash.service';
 import { SettingsService } from '../admin/settings.service';
+import { CommissionService } from '../commission/commission.service';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { AppConfig, CONFIG } from '../config';
 import { CloudinaryService } from '../media/cloudinary.service';
@@ -18,6 +19,7 @@ import { checkAll, holdAll, Unavailable } from './reservations';
 import { DEFAULT_CANCELLATION, effectiveRules, istDay, parseTime, withPlanRules } from './rules';
 import { adjustmentLines, allQuestions, checkEventServed, pickPlan, schemaVersion } from './service-config';
 import type { BookingTypeKey, CategoryTemplate, EngineRequest, FieldDef, Need, Quote, QuoteLine, RatePlan } from './types';
+import { writeAudit } from '../admin/audit';
 
 const HOUR = 3600_000;
 /** The vendor answers within 24 h, and at least an hour before the service starts. */
@@ -29,7 +31,7 @@ export const enginePayBy = (starts: Date, now = new Date()) => new Date(Math.min
 
 interface Loaded {
   ctx: PlanContext;
-  vendor: { id: string; user_id: string; business_name: string; status: string };
+  vendor: { id: string; user_id: string; business_name: string; status: string; category_id: number };
   event: { id: string; event_date: string; event_type: string };
   category: { booking_type: BookingTypeKey; template: CategoryTemplate };
   /** The rate plan booked, when the service has several. */
@@ -51,6 +53,8 @@ export interface Priced {
   plan: ReturnType<(typeof HANDLERS)['rental']>;
   loaded: Loaded;
   commissionPaise: number;
+  /** Which commission_rules row produced it, or null when platform_settings did. */
+  commissionRuleId: string | null;
   addonRows: { id: string; price: number; status: 'included' | 'pending_approval'; note?: string }[];
 }
 
@@ -62,6 +66,7 @@ export class EngineService {
     private readonly cloudinary: CloudinaryService,
     private readonly cash: CashService,
     private readonly settings: SettingsService,
+    private readonly commission: CommissionService,
   ) {}
 
   /** Everything needed to price and hold one request. Throws clear errors for anything not bookable. */
@@ -74,13 +79,14 @@ export class EngineService {
       [req.eventId, customerId],
     );
     if (!event) throw new AppError('EVENT_NOT_FOUND', 'Event not found.', HttpStatus.NOT_FOUND);
-    const svc = await this.db.one<ServiceRow & { is_active: boolean; vendor_status: string; vendor_user_id: string; business_name: string;
+    const svc = await this.db.one<ServiceRow & { is_active: boolean; vendor_status: string; vendor_user_id: string; business_name: string; vendor_category_id: number;
       vendor_lat: string | null; vendor_lng: string | null; booking_type_cat: BookingTypeKey; template: CategoryTemplate;
       questions: FieldDef[]; event_types: string[]; plans: RatePlan[] }>(
       q,
       `SELECT s.id, s.vendor_id, s.title, s.booking_type, s.pricing, s.rules, s.attributes, s.resource_id, s.min_guests, s.max_guests, s.is_active,
               s.questions, s.event_types, s.plans,
-              v.status AS vendor_status, v.user_id AS vendor_user_id, v.business_name, v.lat AS vendor_lat, v.lng AS vendor_lng,
+              v.status AS vendor_status, v.user_id AS vendor_user_id, v.business_name, v.category_id AS vendor_category_id,
+              v.lat AS vendor_lat, v.lng AS vendor_lng,
               c.booking_type AS booking_type_cat, c.template
          FROM services s JOIN vendors v ON v.id = s.vendor_id JOIN categories c ON c.id = v.category_id
         WHERE s.id = $1`,
@@ -163,7 +169,7 @@ export class EngineService {
         poolSize,
         now,
       },
-      vendor: { id: svc.vendor_id, user_id: svc.vendor_user_id, business_name: svc.business_name, status: svc.vendor_status },
+      vendor: { id: svc.vendor_id, user_id: svc.vendor_user_id, business_name: svc.business_name, status: svc.vendor_status, category_id: svc.vendor_category_id },
       event,
       category: { booking_type: svc.booking_type_cat, template: svc.template ?? {} },
       plan,
@@ -240,7 +246,13 @@ export class EngineService {
       approval: priceKind === 'indicative' ? 'vendor' : (r.approval ?? 'vendor'),
       notes: [...plan.notes, ...(r.instructions ? [r.instructions] : [])],
     };
-    return { quote, plan, loaded, commissionPaise: Math.round((subtotal * s.commissionPercent) / 100), addonRows };
+    /**
+     * Resolved once, here, and the rule's id travels with the money onto the booking. The base
+     * stays the subtotal before tax, exactly as it was: Phase G changed who sets the rate, not
+     * what it is a share of.
+     */
+    const rate = await this.commission.rateFor(q, { vendorId: loaded.vendor.id, categoryId: loaded.vendor.category_id, at: now });
+    return { quote, plan, loaded, commissionPaise: this.commission.amountOn(rate, subtotal), commissionRuleId: rate.ruleId, addonRows };
   }
 
   /** Customers and vendors may hold a self-drive car only with a valid licence and the minimum age. */
@@ -436,13 +448,14 @@ export class EngineService {
       client,
       `INSERT INTO bookings (event_id, customer_id, vendor_id, service_id, day, slot, quantity, details, amount_paise, advance_paise,
                              commission_paise, tax_paise, deposit_paise, respond_by, pay_by, status, booking_type, starts_at, ends_at,
-                             occupy_from, occupy_until, return_due_at, snapshot, cancellation_policy, idempotency_key, pay_mode)
-       VALUES ($1, $2, $3, $4, $5, 'full', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::booking_status, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+                             occupy_from, occupy_until, return_due_at, snapshot, cancellation_policy, idempotency_key, pay_mode,
+                             commission_rule_id)
+       VALUES ($1, $2, $3, $4, $5, 'full', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::booking_status, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
        RETURNING id`,
       [req.eventId, customerId, loaded.vendor.id, loaded.ctx.service.id, istDay(plan.starts), plan.quantity,
         { note: req.note?.trim().slice(0, 500) || null }, quote.totalPaise, quote.advancePaise, p.commissionPaise, quote.taxPaise, quote.depositPaise,
         respondBy, payBy, auto ? 'accepted' : 'requested', loaded.ctx.type, plan.starts, plan.ends, plan.occupyFrom, plan.occupyUntil,
-        plan.returnDue, snapshot, quote.cancellation, idempotencyKey ?? null, payMode],
+        plan.returnDue, snapshot, quote.cancellation, idempotencyKey ?? null, payMode, p.commissionRuleId],
     );
     const id = booking!.id;
     if (opts.groupId) await client.query('UPDATE bookings SET group_id = $2 WHERE id = $1', [id, opts.groupId]);
@@ -580,9 +593,8 @@ export class EngineService {
       if (decision === 'reject' && !reason?.trim()) throw new AppError('VALIDATION', 'Give a reason.', HttpStatus.BAD_REQUEST, { field: 'reason' });
       const status = decision === 'verify' ? 'verified' : 'rejected';
       await client.query('UPDATE customer_licences SET status = $2, reject_reason = $3, updated_at = now() WHERE user_id = $1', [userId, status, decision === 'reject' ? reason!.trim() : null]);
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, $2, 'licence', $3, $4, $5)`,
-        [adminId, `licence.${decision}`, userId, { status: l.status }, { status, reason: reason ?? null }],
+      await writeAudit(client,
+        adminId, `licence.${decision}`, 'licence', userId, { status: l.status }, { status, reason: reason ?? null },
       );
       await notify(client, userId, 'licence_checked', decision === 'verify'
         ? { en: { title: 'Licence verified', body: 'You can now take self-drive cars.' }, hi: { title: 'लाइसेंस सत्यापित', body: 'अब आप खुद चलाने वाली गाड़ियाँ ले सकते हैं।' } }

@@ -281,8 +281,11 @@ describe('rentals and inventory', () => {
       expect((await as(vendorToken).patch(`/v1/partner/inventory/${chair.id}`, { totalQty: 70, repairQty: 20 }).expect(409)).body.error.minTotalQty).toBe(80);
       const ok = (await as(vendorToken).patch(`/v1/partner/inventory/${chair.id}`, { totalQty: 60 }).expect(200)).body;
       expect(ok.totalQty).toBe(60);
+      // Phase C widened this history. The opening count is its own kind (`initial`) rather than an
+      // addition to nothing, and the booking that took 60 chairs appears here too — read from the
+      // engine's own capacity_holds, not copied into a second ledger that could disagree with them.
       const moves = (await as(vendorToken).get(`/v1/partner/inventory/${chair.id}/movements`).expect(200)).body.items;
-      expect(moves.map((m: { kind: string; qty: number }) => [m.kind, m.qty])).toEqual([['removed', 40], ['added', 100]]);
+      expect(moves.map((m: { kind: string; qty: number }) => [m.kind, m.qty])).toEqual([['removed', 40], ['reserved', 60], ['initial', 100]]);
     });
 
     it('vendor date blocks take stock out for those dates only', async () => {

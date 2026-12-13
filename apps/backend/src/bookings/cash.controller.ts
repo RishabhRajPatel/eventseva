@@ -9,6 +9,7 @@ import { Db, Queryable } from '../db/db.service';
 import { notify } from '../notifications/notify';
 import { PartnerAppGuard } from '../partner/partner.controller';
 import { CASH_KINDS, CashService, type CashKind } from './cash.service';
+import { writeAudit } from '../admin/audit';
 
 class CashDto {
   @IsIn(CASH_KINDS) kind: CashKind;
@@ -129,9 +130,9 @@ export class AdminCashController {
         `UPDATE commission_dues SET status = $2, remaining_paise = 0, reference = $3, settled_by = $4, settled_at = now() WHERE id = $1`,
         [id, status, reference, adminId],
       );
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, $2, 'commission_due', $3, $4, $5)`,
-        [adminId, `commission_due.${status === 'settled' ? 'settle' : 'waive'}`, id, { status: 'open', remainingPaise: d.remaining_paise }, { status, reference }],
+      await writeAudit(client,
+        adminId, `commission_due.${status === 'settled' ? 'settle' : 'waive'}`, 'commission_due', id,
+        { status: 'open', remainingPaise: d.remaining_paise }, { status, reference },
       );
       await notify(client, d.vendor_user_id, 'commission_due_closed', {
         en: { title: status === 'settled' ? 'Commission received' : 'Commission waived', body: `${rupees(d.remaining_paise)} commission on a cash booking is ${status === 'settled' ? 'marked as paid' : 'waived'}.` },

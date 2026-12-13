@@ -6,6 +6,7 @@ import { AppError, assertExpectedTotal } from '../common/errors';
 import { Db, Queryable } from '../db/db.service';
 import { EngineService } from './engine.service';
 import type { EngineRequest, Quote } from './types';
+import { writeAudit } from '../admin/audit';
 
 export const MAX_CHECKOUT_ITEMS = 10;
 
@@ -169,9 +170,8 @@ export class CheckoutService {
    * and after, inside the same transaction as the change itself.
    */
   private async auditPackage(q: Queryable, adminId: string, action: string, id: string, before: object | null, after: object | null) {
-    await q.query(
-      `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, $2, 'package', $3, $4, $5)`,
-      [adminId, action, id, before, after],
+    await writeAudit(q,
+      adminId, action, 'package', id, before, after,
     );
   }
 

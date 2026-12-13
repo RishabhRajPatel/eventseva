@@ -38,6 +38,28 @@ export class CouponsService {
       if (c.category_id !== null && c.category_id !== b.category_id) {
         throw new AppError('COUPON_NOT_APPLICABLE', 'This coupon is not for this kind of service.', HttpStatus.BAD_REQUEST, { reason: 'category' });
       }
+      /**
+       * City and vendor restrictions (Phase G).
+       *
+       * **No rows means no restriction**, which is why each check is "has a list AND this is not in
+       * it" rather than "is in the list": an unrestricted coupon must not be refused by an empty
+       * table. The city is the **event's**, not the vendor's — a Diwali offer for Prayagraj is for
+       * weddings in Prayagraj, which is what a customer reading the banner understands it to mean.
+       */
+      const limits = await this.db.one<{ cities: number; vendors: number; cityOk: boolean; vendorOk: boolean }>(
+        client,
+        `SELECT (SELECT count(*)::int FROM coupon_cities WHERE coupon_id = $1) AS cities,
+                (SELECT count(*)::int FROM coupon_vendors WHERE coupon_id = $1) AS vendors,
+                EXISTS (SELECT 1 FROM coupon_cities WHERE coupon_id = $1 AND city_id = $2) AS "cityOk",
+                EXISTS (SELECT 1 FROM coupon_vendors WHERE coupon_id = $1 AND vendor_id = $3) AS "vendorOk"`,
+        [c.id, b.city_id, b.vendor_id],
+      );
+      if (limits!.cities > 0 && !limits!.cityOk) {
+        throw new AppError('COUPON_NOT_APPLICABLE', 'This coupon is not available in this city.', HttpStatus.BAD_REQUEST, { reason: 'city' });
+      }
+      if (limits!.vendors > 0 && !limits!.vendorOk) {
+        throw new AppError('COUPON_NOT_APPLICABLE', 'This coupon is not for this vendor.', HttpStatus.BAD_REQUEST, { reason: 'vendor' });
+      }
       if (b.amount_paise < c.min_amount_paise) {
         throw new AppError('COUPON_NOT_APPLICABLE', 'The booking amount is below this coupon’s minimum.', HttpStatus.BAD_REQUEST, {
           reason: 'min_amount',
@@ -99,11 +121,11 @@ export class CouponsService {
   }
 
   private async openBooking(q: Queryable, customerId: string, bookingId: string) {
-    const b = await this.db.one<{ status: string; amount_paise: number; advance_paise: number; category_id: number; paid: boolean }>(
+    const b = await this.db.one<{ status: string; amount_paise: number; advance_paise: number; category_id: number; vendor_id: string; city_id: number; paid: boolean }>(
       q,
-      `SELECT b.status, b.amount_paise, b.advance_paise, v.category_id,
+      `SELECT b.status, b.amount_paise, b.advance_paise, v.category_id, b.vendor_id, e.city_id,
               EXISTS (SELECT 1 FROM payments p WHERE p.booking_id = b.id AND p.type = 'advance' AND p.status = 'paid') AS paid
-         FROM bookings b JOIN vendors v ON v.id = b.vendor_id
+         FROM bookings b JOIN vendors v ON v.id = b.vendor_id JOIN events e ON e.id = b.event_id
         WHERE b.id = $1 AND b.customer_id = $2 FOR UPDATE OF b`,
       [bookingId, customerId],
     );

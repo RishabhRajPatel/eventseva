@@ -65,6 +65,16 @@ export class CloudinaryService {
     return this.signInto(this.folderFor(vendorId, kind), kind);
   }
 
+  /**
+   * Gallery pictures, which belong to the platform rather than to any vendor or customer.
+   *
+   * Its own folder for the same reason the others have theirs: the folder is baked into the
+   * signature, so an upload signed for the gallery cannot be redirected into a vendor's media.
+   */
+  signInspirationUpload() {
+    return this.signInto('eventseva/inspiration', 'photo');
+  }
+
   /** Customers' driving licence photos: private, one folder per customer. */
   licenceFolder(userId: string) {
     return `eventseva/customers/${userId}/licence`;
@@ -110,6 +120,26 @@ export class CloudinaryService {
   evidencePhotoIds(vendorId: string, photos: SignedUpload[] = [], max = 12): string[] {
     if (photos.length > max) throw new AppError('VALIDATION', `Up to ${max} photos.`, HttpStatus.BAD_REQUEST, { field: 'photos' });
     const folder = this.folderFor(vendorId, 'photo') + '/';
+    for (const p of photos) {
+      if (!p.publicId.startsWith(folder) || p.publicId.includes('..') || !this.verifyUploadResponse(p.publicId, p.version, p.signature)) {
+        throw new AppError('UPLOAD_INVALID', 'This upload does not belong to your account.', HttpStatus.FORBIDDEN);
+      }
+    }
+    return photos.map((p) => p.publicId);
+  }
+
+  /**
+   * The customer's side of the same check: photos they attach to a damage report must be **their
+   * own** uploads, signed by Cloudinary, in their own private folder.
+   *
+   * It is a separate method rather than a flag on `evidencePhotoIds` because the folder is the whole
+   * point. A customer's picture lives under `customers/<their id>/`, a vendor's under
+   * `vendors/<their id>/`, and the folder is baked into the signature — so neither can hand the
+   * report a file belonging to the other, or to a stranger.
+   */
+  customerEvidenceIds(userId: string, photos: SignedUpload[] = [], max = 12): string[] {
+    if (photos.length > max) throw new AppError('VALIDATION', `Up to ${max} photos.`, HttpStatus.BAD_REQUEST, { field: 'photos' });
+    const folder = this.answerFolder(userId) + '/';
     for (const p of photos) {
       if (!p.publicId.startsWith(folder) || p.publicId.includes('..') || !this.verifyUploadResponse(p.publicId, p.version, p.signature)) {
         throw new AppError('UPLOAD_INVALID', 'This upload does not belong to your account.', HttpStatus.FORBIDDEN);

@@ -5,6 +5,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { AppError } from '../common/errors';
 import { Db, Queryable } from '../db/db.service';
 import { lockPool, peakUsed, poolUsed } from '../engine/reservations';
+import { DERIVED_STOCK, heldAt } from './stock.service';
 import { checkPricing, checkRules, effectiveRules } from '../engine/rules';
 import { recordConfigChange } from '../engine/config-history';
 import type { PriceAdjustment, Pricing, RuleSet } from '../engine/types';
@@ -29,7 +30,13 @@ export interface ItemInput {
   rentPaise?: number;
   rentPer?: (typeof RENT_PER)[number];
   totalQty?: number;
+  /**
+   * Kept for the item form that has always had one "in repair" box. It means `damagedQty`: that is
+   * what every existing row in this column got there by. New callers should say which they mean.
+   */
   repairQty?: number;
+  damagedQty?: number;
+  maintenanceQty?: number;
   depositPaise?: number;
   damagePaise?: number;
   missingPaise?: number;
@@ -72,8 +79,28 @@ interface ItemRow {
   name: string;
   total_qty: number;
   repair_qty: number;
+  damaged_qty: number;
+  maintenance_qty: number;
   is_active: boolean;
   deleted_at: Date | null;
+}
+
+/**
+ * The two out-of-use buckets an input asks for, from whichever field it used.
+ *
+ * `repairQty` is the old single box and still means damaged. Sending it alongside `damagedQty` is
+ * two different answers to one question, so it is refused rather than one of them being picked.
+ */
+function outOfUse(body: ItemInput, cur: { damaged_qty: number; maintenance_qty: number }) {
+  if (body.repairQty !== undefined && body.damagedQty !== undefined) {
+    throw bad('VALIDATION', 'Send damagedQty or repairQty, not both.', { field: 'damagedQty' });
+  }
+  return {
+    damaged: body.damagedQty ?? body.repairQty ?? cur.damaged_qty,
+    maintenance: body.maintenanceQty ?? cur.maintenance_qty,
+    // Which box to put the error against: the one the caller actually filled in.
+    field: body.damagedQty !== undefined ? 'damagedQty' : body.repairQty !== undefined ? 'repairQty' : 'maintenanceQty',
+  };
 }
 
 const bad = (code: string, message: string, details?: Record<string, unknown>, status = HttpStatus.BAD_REQUEST) => new AppError(code, message, status, details);
@@ -82,6 +109,7 @@ const poolKey = (itemId: string) => `item:${itemId}`;
 /** Everything the apps show for an item (owner view adds stock in repair and the status). */
 const ITEM_COLUMNS = `i.id, i.name, i.description, i.category_id AS "categoryId", c.name_en AS "categoryName", c.name_hi AS "categoryNameHi",
   i.unit, i.rent_paise AS "rentPaise", i.rent_per AS "rentPer", i.total_qty AS "totalQty", i.repair_qty AS "repairQty",
+  i.damaged_qty AS "damagedQty", i.maintenance_qty AS "maintenanceQty",
   i.deposit_paise AS "depositPaise", i.damage_paise AS "damagePaise", COALESCE(NULLIF(i.missing_paise, 0), i.damage_paise) AS "missingPaise",
   i.min_qty AS "minQty", i.max_qty AS "maxQty", i.min_days AS "minDays", i.max_days AS "maxDays", i.quality, i.quality_label AS "qualityLabel",
   i.condition, i.attributes, i.is_active AS "isActive", i.updated_at AS "updatedAt",
@@ -158,39 +186,46 @@ export class InventoryService {
 
   // ---------- items ----------
 
-  /** The vendor's items with what is free right now (stock out at events or held by bookings is taken off). */
-  async list(vendorId: string, opts: { q?: string; categoryId?: string; includeInactive?: boolean } = {}) {
+  /**
+   * The vendor's items with all five stock numbers for each. `bookedQty` and `outQty` used to be one
+   * subtraction inside `availableNow`; they are now reported separately, because "reserved and still
+   * in my yard" and "on a lorry somewhere" are different answers to the only question a vendor asks
+   * before promising stock to the next customer.
+   */
+  async list(vendorId: string, opts: { q?: string; categoryId?: string; includeInactive?: boolean; on?: Date } = {}) {
     const { rows } = await this.db.query(
-      `SELECT ${ITEM_COLUMNS.replace('%PHOTO%', "<> 'uploading'")},
-              GREATEST(0, i.total_qty - i.repair_qty - COALESCE((
-                SELECT sum(h.qty) FROM capacity_holds h
-                 WHERE h.pool_key = 'item:' || i.id AND (h.status = 'active' OR (h.status = 'hold' AND h.expires_at > now()))
-                   AND (h.period @> now() OR (h.until_returned AND lower(h.period) <= now()))), 0))::int AS "availableNow",
+      `SELECT ${ITEM_COLUMNS.replace('%PHOTO%', "<> 'uploading'")}, ${DERIVED_STOCK},
               (SELECT count(DISTINCT l.booking_id)::int FROM booking_lines l JOIN bookings b ON b.id = l.booking_id
                 WHERE l.inventory_item_id = i.id AND b.status IN ('requested', 'accepted', 'confirmed')) AS "openBookings"
-         FROM inventory_items i LEFT JOIN item_categories c ON c.id = i.category_id
+         FROM inventory_items i LEFT JOIN item_categories c ON c.id = i.category_id ${heldAt(5)}
         WHERE i.vendor_id = $1 AND i.deleted_at IS NULL AND ($2::boolean OR i.is_active)
           AND ($3::uuid IS NULL OR i.category_id = $3) AND ($4::text IS NULL OR i.name ILIKE '%' || $4 || '%')
         ORDER BY c.sort_order NULLS LAST, i.name`,
-      [vendorId, opts.includeInactive ?? true, opts.categoryId ?? null, opts.q?.replace(/[%_\\]/g, '\\$&') || null],
+      [vendorId, opts.includeInactive ?? true, opts.categoryId ?? null, opts.q?.replace(/[%_\\]/g, '\\$&') || null, opts.on ?? null],
     );
     return rows;
   }
 
-  async get(vendorId: string, itemId: string) {
+  async get(vendorId: string, itemId: string, on?: Date) {
     const row = await this.db.one(
       this.db,
-      `SELECT ${ITEM_COLUMNS.replace('%PHOTO%', "<> 'uploading'")} FROM inventory_items i LEFT JOIN item_categories c ON c.id = i.category_id
+      `SELECT ${ITEM_COLUMNS.replace('%PHOTO%', "<> 'uploading'")}, ${DERIVED_STOCK}
+         FROM inventory_items i LEFT JOIN item_categories c ON c.id = i.category_id ${heldAt(3)}
         WHERE i.id = $1 AND i.vendor_id = $2 AND i.deleted_at IS NULL`,
-      [itemId, vendorId],
+      [itemId, vendorId, on ?? null],
     );
     if (!row) throw new AppError('NOT_FOUND', 'Item not found.', HttpStatus.NOT_FOUND);
     return row;
   }
 
   /** Server-side rules for prices, stock and limits (on top of the DTO's shape checks). */
-  private validate(merged: Required<Pick<ItemInput, 'totalQty' | 'repairQty' | 'minQty' | 'minDays' | 'quality'>> & ItemInput) {
-    if (merged.repairQty > merged.totalQty) throw bad('VALIDATION', 'Units in repair cannot be more than the total stock.', { field: 'repairQty' });
+  private validate(merged: Required<Pick<ItemInput, 'totalQty' | 'damagedQty' | 'maintenanceQty' | 'minQty' | 'minDays' | 'quality'>> & ItemInput, stockField = 'damagedQty') {
+    if (merged.damagedQty + merged.maintenanceQty > merged.totalQty) {
+      // The invariant, refused in the vendor's words before the database refuses it in its own.
+      const both = merged.damagedQty && merged.maintenanceQty;
+      throw bad('VALIDATION', both ? 'Damaged and maintenance stock together cannot be more than the total stock.' : 'Units out of use cannot be more than the total stock.',
+        { field: stockField });
+    }
     if (merged.maxQty != null && merged.maxQty < merged.minQty) throw bad('VALIDATION', 'The most per booking must be at least the least per booking.', { field: 'maxQty' });
     if (merged.maxDays != null && merged.maxDays < merged.minDays) throw bad('VALIDATION', 'The longest rental must be at least the shortest.', { field: 'maxDays' });
     if (merged.quality === 'custom' && !merged.qualityLabel?.trim()) throw bad('VALIDATION', 'Name your quality grade.', { field: 'qualityLabel' });
@@ -212,8 +247,9 @@ export class InventoryService {
   async create(vendorId: string, body: ItemInput & { name: string; categoryId: string; rentPaise: number; totalQty: number }) {
     // DTO instances carry every declared field, unset ones as undefined: those must not hide the defaults.
     const given = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)) as typeof body;
-    const merged = { repairQty: 0, minQty: 1, minDays: 1, quality: 'standard' as const, ...given };
-    this.validate(merged);
+    const out = outOfUse(given, { damaged_qty: 0, maintenance_qty: 0 });
+    const merged = { minQty: 1, minDays: 1, quality: 'standard' as const, ...given, damagedQty: out.damaged, maintenanceQty: out.maintenance };
+    this.validate(merged, out.field);
     return this.db.tx(async (client) => {
       await client.query('SELECT 1 FROM vendors WHERE id = $1 FOR UPDATE', [vendorId]);
       const n = await this.db.one<{ n: number }>(client, 'SELECT count(*)::int AS n FROM inventory_items WHERE vendor_id = $1 AND deleted_at IS NULL', [vendorId]);
@@ -224,11 +260,11 @@ export class InventoryService {
       try {
         row = await this.db.one<{ id: string }>(
           client,
-          `INSERT INTO inventory_items (vendor_id, name, description, category_id, unit, rent_paise, rent_per, total_qty, repair_qty, deposit_paise,
+          `INSERT INTO inventory_items (vendor_id, name, description, category_id, unit, rent_paise, rent_per, total_qty, damaged_qty, maintenance_qty, deposit_paise,
                                         damage_paise, missing_paise, min_qty, max_qty, min_days, max_days, quality, quality_label, condition, attributes, is_active)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING id`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING id`,
           [vendorId, body.name.trim(), body.description?.trim() || null, body.categoryId, (body.unit ?? 'piece').trim().toLowerCase(), body.rentPaise,
-            body.rentPer ?? 'booking', body.totalQty, merged.repairQty, body.depositPaise ?? 0, body.damagePaise ?? 0, body.missingPaise ?? 0,
+            body.rentPer ?? 'booking', body.totalQty, merged.damagedQty, merged.maintenanceQty, body.depositPaise ?? 0, body.damagePaise ?? 0, body.missingPaise ?? 0,
             merged.minQty, body.maxQty ?? null, merged.minDays, body.maxDays ?? null, merged.quality, merged.quality === 'custom' ? body.qualityLabel!.trim() : null,
             body.condition ?? 'good', body.attributes ?? {}, body.isActive ?? true],
         );
@@ -236,8 +272,24 @@ export class InventoryService {
         if ((err as { code?: string }).code === '23505') throw bad('ITEM_EXISTS', 'You already have an item with this name.', { field: 'name' }, HttpStatus.CONFLICT);
         throw err;
       }
+      // The opening count, so the history starts at a number rather than at the first change to it.
       if (body.totalQty > 0) {
-        await client.query(`INSERT INTO inventory_movements (inventory_item_id, kind, qty, note) VALUES ($1, 'added', $2, 'Listed')`, [row!.id, body.totalQty]);
+        await client.query(
+          `INSERT INTO inventory_movements (inventory_item_id, kind, qty, bucket, prev_qty, new_qty, note) VALUES ($1, 'initial', $2, 'total', 0, $2, 'Listed')`,
+          [row!.id, body.totalQty],
+        );
+      }
+      if (merged.damagedQty > 0) {
+        await client.query(
+          `INSERT INTO inventory_movements (inventory_item_id, kind, qty, bucket, prev_qty, new_qty, note) VALUES ($1, 'damaged', $2, 'damaged', 0, $2, 'Listed')`,
+          [row!.id, merged.damagedQty],
+        );
+      }
+      if (merged.maintenanceQty > 0) {
+        await client.query(
+          `INSERT INTO inventory_movements (inventory_item_id, kind, qty, bucket, prev_qty, new_qty, note) VALUES ($1, 'maintenance', $2, 'maintenance', 0, $2, 'Listed')`,
+          [row!.id, merged.maintenanceQty],
+        );
       }
       return row!.id;
     }).then((id) => this.get(vendorId, id));
@@ -256,9 +308,11 @@ export class InventoryService {
         [itemId, vendorId],
       );
       if (!cur) throw new AppError('NOT_FOUND', 'Item not found.', HttpStatus.NOT_FOUND);
+      const out = outOfUse(body, cur);
       const merged = {
         totalQty: body.totalQty ?? cur.total_qty,
-        repairQty: body.repairQty ?? cur.repair_qty,
+        damagedQty: out.damaged,
+        maintenanceQty: out.maintenance,
         minQty: body.minQty ?? cur.min_qty,
         maxQty: body.maxQty === undefined ? cur.max_qty : body.maxQty,
         minDays: body.minDays ?? cur.min_days,
@@ -271,18 +325,19 @@ export class InventoryService {
         missingPaise: body.missingPaise,
         attributes: body.attributes,
       };
-      this.validate(merged);
+      this.validate(merged, out.field);
       if (body.categoryId) await this.checkCategory(client, vendorId, body.categoryId);
 
+      const outOfUseAfter = merged.damagedQty + merged.maintenanceQty;
       const usableBefore = cur.total_qty - cur.repair_qty;
-      const usableAfter = merged.totalQty - merged.repairQty;
+      const usableAfter = merged.totalQty - outOfUseAfter;
       if (usableAfter < usableBefore) {
         // Same lock as bookings use, so none can slip in while this is checked.
         await lockPool(client, poolKey(itemId));
         const committed = await peakUsed(client, poolKey(itemId), new Date());
         if (usableAfter < committed) {
-          throw bad('STOCK_COMMITTED', `${committed} ${committed === 1 ? 'unit is' : 'units are'} already booked or out at events. Keep at least ${committed + merged.repairQty} in stock.`,
-            { committed, minTotalQty: committed + merged.repairQty }, HttpStatus.CONFLICT);
+          throw bad('STOCK_COMMITTED', `${committed} ${committed === 1 ? 'unit is' : 'units are'} already booked or out at events. Keep at least ${committed + outOfUseAfter} in stock.`,
+            { committed, minTotalQty: committed + outOfUseAfter }, HttpStatus.CONFLICT);
         }
       }
       const set = (k: keyof ItemInput) => body[k] !== undefined;
@@ -295,7 +350,7 @@ export class InventoryService {
               unit = COALESCE($8, unit),
               rent_paise = COALESCE($9, rent_paise),
               rent_per = COALESCE($10, rent_per),
-              total_qty = $11, repair_qty = $12,
+              total_qty = $11, damaged_qty = $12, maintenance_qty = $25,
               deposit_paise = COALESCE($13, deposit_paise),
               damage_paise = COALESCE($14, damage_paise),
               missing_paise = COALESCE($15, missing_paise),
@@ -307,20 +362,27 @@ export class InventoryService {
               updated_at = now()
             WHERE id = $1 AND vendor_id = $2`,
           [itemId, vendorId, set('name'), body.name?.trim() ?? null, set('description'), body.description?.trim() || null, body.categoryId ?? null,
-            body.unit?.trim().toLowerCase() ?? null, body.rentPaise ?? null, body.rentPer ?? null, merged.totalQty, merged.repairQty,
+            body.unit?.trim().toLowerCase() ?? null, body.rentPaise ?? null, body.rentPer ?? null, merged.totalQty, merged.damagedQty,
             body.depositPaise ?? null, body.damagePaise ?? null, body.missingPaise ?? null, merged.minQty, merged.maxQty, merged.minDays, merged.maxDays,
-            merged.quality, merged.quality === 'custom' ? merged.qualityLabel?.trim() : null, body.condition ?? null, body.attributes ?? null, body.isActive ?? null],
+            merged.quality, merged.quality === 'custom' ? merged.qualityLabel?.trim() : null, body.condition ?? null, body.attributes ?? null, body.isActive ?? null,
+            merged.maintenanceQty],
         );
       } catch (err) {
         if ((err as { code?: string }).code === '23505') throw bad('ITEM_EXISTS', 'You already have an item with this name.', { field: 'name' }, HttpStatus.CONFLICT);
         throw err;
       }
-      // Every stock change is on record.
-      const moves: [string, number][] = [];
-      if (merged.totalQty !== cur.total_qty) moves.push([merged.totalQty > cur.total_qty ? 'added' : 'removed', Math.abs(merged.totalQty - cur.total_qty)]);
-      if (merged.repairQty !== cur.repair_qty) moves.push([merged.repairQty > cur.repair_qty ? 'damaged' : 'repaired', Math.abs(merged.repairQty - cur.repair_qty)]);
-      for (const [kind, qty] of moves) {
-        await client.query(`INSERT INTO inventory_movements (inventory_item_id, kind, qty, note, actor_id) VALUES ($1, $2, $3, 'Stock edited', $4)`, [itemId, kind, qty, actorId]);
+      // Every stock change is on record, with the bucket it moved and that bucket either side of it.
+      const moves: [string, 'total' | 'damaged' | 'maintenance', number, number][] = [];
+      if (merged.totalQty !== cur.total_qty) moves.push([merged.totalQty > cur.total_qty ? 'added' : 'removed', 'total', cur.total_qty, merged.totalQty]);
+      if (merged.damagedQty !== cur.damaged_qty) moves.push([merged.damagedQty > cur.damaged_qty ? 'damaged' : 'repaired', 'damaged', cur.damaged_qty, merged.damagedQty]);
+      if (merged.maintenanceQty !== cur.maintenance_qty) {
+        moves.push([merged.maintenanceQty > cur.maintenance_qty ? 'maintenance' : 'serviced', 'maintenance', cur.maintenance_qty, merged.maintenanceQty]);
+      }
+      for (const [kind, bucket, prev, next] of moves) {
+        await client.query(
+          `INSERT INTO inventory_movements (inventory_item_id, kind, qty, bucket, prev_qty, new_qty, note, actor_id) VALUES ($1, $2, $3, $4, $5, $6, 'Stock edited', $7)`,
+          [itemId, kind, Math.abs(next - prev), bucket, prev, next, actorId],
+        );
       }
     });
     return this.get(vendorId, itemId);
@@ -353,17 +415,6 @@ export class InventoryService {
     });
     for (const p of out.photos) await this.cloudinary.destroy(p, 'image');
     return { result: out.result, openBookings: out.openBookings };
-  }
-
-  /** Stock history for one item, newest first. */
-  async movements(vendorId: string, itemId: string) {
-    await this.get(vendorId, itemId);
-    const { rows } = await this.db.query(
-      `SELECT m.id, m.kind, m.qty, m.note, m.booking_id AS "bookingId", m.created_at AS "createdAt"
-         FROM inventory_movements m WHERE m.inventory_item_id = $1 ORDER BY m.created_at DESC, m.id DESC LIMIT 200`,
-      [itemId],
-    );
-    return rows;
   }
 
   // ---------- date blocks (stock kept back for the vendor's own use, cleaning, another order …) ----------
@@ -404,7 +455,7 @@ export class InventoryService {
 
   async removeBlock(vendorId: string, itemId: string, blockId: string) {
     const r = await this.db.query(
-      `UPDATE capacity_holds SET status = 'released' WHERE id = $1 AND pool_key = $2 AND vendor_id = $3 AND booking_id IS NULL AND status = 'active'`,
+      `UPDATE capacity_holds SET status = 'released', released_at = now() WHERE id = $1 AND pool_key = $2 AND vendor_id = $3 AND booking_id IS NULL AND status = 'active'`,
       [blockId, poolKey(itemId), vendorId],
     );
     if (!r.rowCount) throw new AppError('NOT_FOUND', 'Block not found.', HttpStatus.NOT_FOUND);
@@ -509,7 +560,7 @@ export class InventoryService {
     const settings = await this.settings(vendorId);
     if (!settings.serviceId) return { serviceId: null, settings, categories: [], items: [] };
     if (opts.from && opts.until && !(opts.until > opts.from)) throw bad('TIME_ORDER', 'The end must be after the start.');
-    const { rows } = await this.db.query<{ id: string; totalQty: number; repairQty: number; categoryId: string } & Record<string, unknown>>(
+    const { rows } = await this.db.query<{ id: string; totalQty: number; repairQty: number; damagedQty: number; maintenanceQty: number; categoryId: string } & Record<string, unknown>>(
       `SELECT ${ITEM_COLUMNS.replace('%PHOTO%', "= 'approved'")}
          FROM inventory_items i LEFT JOIN item_categories c ON c.id = i.category_id
         WHERE i.vendor_id = $1 AND i.is_active AND i.deleted_at IS NULL AND i.condition <> 'needs_repair' AND i.total_qty > i.repair_qty
@@ -519,7 +570,9 @@ export class InventoryService {
     );
     const items = [];
     for (const r of rows) {
-      const { repairQty, totalQty, ...pub } = r;
+      // How much of a vendor's stock is broken or being washed is their business, not the customer's:
+      // the public item carries what is bookable and nothing about why the rest is not.
+      const { repairQty, totalQty, damagedQty, maintenanceQty, ...pub } = r;
       let available: number | null = null;
       if (opts.from && opts.until) {
         const from = new Date(opts.from.getTime() - settings.setupMin * 60_000);

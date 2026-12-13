@@ -4,6 +4,7 @@ import { AppError } from '../common/errors';
 import { Db, Queryable } from '../db/db.service';
 import { notify } from '../notifications/notify';
 import { PAYMENT_GATEWAY, PaymentGateway } from '../payments/gateway';
+import { writeAudit } from '../admin/audit';
 
 const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN')}`;
 const shortDate = (d: Date, lang: 'en' | 'hi') =>
@@ -95,9 +96,8 @@ export class FeaturedService {
         [vendorId, days, adminId, reason],
       );
       const until = await this.extend(client, vendorId, p!.id, days, reason);
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'vendor.feature', 'vendor', $2, NULL, $3)`,
-        [adminId, vendorId, { days, reason, until }],
+      await writeAudit(client,
+        adminId, 'vendor.feature', 'vendor', vendorId, null, { days, reason, until },
       );
       return { featuredUntil: until };
     });
@@ -108,9 +108,8 @@ export class FeaturedService {
       const v = await this.db.one<{ featured_until: Date | null }>(client, 'SELECT featured_until FROM vendors WHERE id = $1 FOR UPDATE', [vendorId]);
       if (!v) throw new AppError('VENDOR_NOT_FOUND', 'Vendor not found.', HttpStatus.NOT_FOUND);
       await client.query('UPDATE vendors SET featured_until = NULL WHERE id = $1', [vendorId]);
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'vendor.unfeature', 'vendor', $2, $3, $4)`,
-        [adminId, vendorId, { featuredUntil: v.featured_until }, { featuredUntil: null, reason }],
+      await writeAudit(client,
+        adminId, 'vendor.unfeature', 'vendor', vendorId, { featuredUntil: v.featured_until }, { featuredUntil: null, reason },
       );
     });
   }

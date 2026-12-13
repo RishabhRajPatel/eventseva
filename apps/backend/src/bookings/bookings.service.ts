@@ -17,9 +17,11 @@ import { enginePayBy } from '../engine/engine.service';
 import { releaseAll, renewAll, Unavailable } from '../engine/reservations';
 import { CashService } from './cash.service';
 import { SettingsService } from '../admin/settings.service';
+import { CommissionService } from '../commission/commission.service';
 import { VendorViewsService } from '../analytics/vendor-views.service';
 import { daysBefore, refundPercentFrom } from '../engine/rules';
 import type { BookingTypeKey, CancellationPolicy, Need } from '../engine/types';
+import { writeAudit } from '../admin/audit';
 import {
   daysUntil,
   GUEST_UNITS,
@@ -160,6 +162,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     private readonly cash: CashService,
     private readonly settings: SettingsService,
     private readonly vendorViews: VendorViewsService,
+    private readonly commission: CommissionService,
   ) {}
 
   onModuleInit() {
@@ -212,9 +215,9 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
 
       // Locking the vendor row puts all bookings for one vendor in a queue, so two customers
       // can never get the same slot.
-      const vendor = await this.db.one<{ user_id: string; business_name: string }>(
+      const vendor = await this.db.one<{ user_id: string; business_name: string; category_id: number }>(
         client,
-        `SELECT user_id, business_name FROM vendors WHERE id = $1 AND status = 'approved' FOR UPDATE`,
+        `SELECT user_id, business_name, category_id FROM vendors WHERE id = $1 AND status = 'approved' FOR UPDATE`,
         [body.vendorId],
       );
       if (!vendor) throw new AppError('VENDOR_NOT_FOUND', 'This vendor is not available.', HttpStatus.NOT_FOUND);
@@ -251,7 +254,14 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         }
       }
       const s = await this.settings.inTx(client);
-      const money = priceBooking(item.price_paise, quantity, s.advancePercent, s.commissionPercent);
+      /**
+       * The rate is resolved once, here, and its id goes on the booking beside the money it
+       * produced. Nothing re-resolves afterwards, so a rate published tomorrow cannot reach this
+       * booking — see `CommissionService`.
+       */
+      const rate = await this.commission.rateFor(client, { vendorId: body.vendorId, categoryId: vendor.category_id });
+      const amountPaise = item.price_paise * quantity;
+      const money = priceBooking(item.price_paise, quantity, s.advancePercent, this.commission.amountOn(rate, amountPaise));
       if (money.amountPaise > MAX_BOOKING_PAISE) throw new AppError('AMOUNT_TOO_HIGH', 'Please split this into smaller bookings.');
       assertExpectedTotal(body.expectedTotalPaise, money.amountPaise);
 
@@ -267,15 +277,15 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         client,
         `INSERT INTO bookings (event_id, customer_id, vendor_id, service_id, package_id, day, slot, quantity, details,
                                amount_paise, advance_paise, commission_paise, respond_by, starts_at, ends_at, occupy_from, occupy_until,
-                               cancellation_policy, pay_mode)
-         SELECT v.*, t.s, t.e, t.s, t.e, $14::jsonb, $15 FROM (VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7, $8::int, $9::jsonb,
+                               cancellation_policy, pay_mode, commission_rule_id)
+         SELECT v.*, t.s, t.e, t.s, t.e, $14::jsonb, $15, $16::uuid FROM (VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7, $8::int, $9::jsonb,
                  $10::int, $11::int, $12::int, $13::timestamptz)) v,
            LATERAL (SELECT ($6::date + CASE $7 WHEN 'day' THEN time '10:00' WHEN 'night' THEN time '18:00' ELSE time '06:00' END) AT TIME ZONE 'Asia/Kolkata' AS s,
                            ($6::date + CASE $7 WHEN 'day' THEN time '16:00' WHEN 'night' THEN time '23:00' ELSE time '23:59' END) AT TIME ZONE 'Asia/Kolkata' AS e) t
          RETURNING id`,
         [body.eventId, customerId, body.vendorId, body.serviceId ?? null, body.packageId ?? null, event.event_date, body.slot,
           quantity, { note: body.note?.trim() || null, arriveBy: body.arriveBy ?? null }, money.amountPaise, money.advancePaise, money.commissionPaise, respondBy,
-          DEFAULT_CANCELLATION, payMode],
+          DEFAULT_CANCELLATION, payMode, rate.ruleId],
       );
       await notify(client, vendor.user_id, 'booking_requested', {
         en: { title: 'New booking request', body: `${item.title} on ${niceDay(event.event_date, 'en')}. Reply within ${hoursLeft(respondBy)} hours.` },
@@ -856,7 +866,13 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (total > MAX_BOOKING_PAISE) throw new AppError('AMOUNT_TOO_HIGH', 'Please split this into smaller bookings.');
     const s = await this.settings.inTx(q);
     const advance = total === 0 ? 0 : snap.advance?.fixedPaise ? Math.min(snap.advance.fixedPaise, total) : Math.round((total * (snap.advance?.percent ?? s.advancePercent)) / 100);
-    const commission = Math.round((subtotal * s.commissionPercent) / 100);
+    /**
+     * The booking's **own** rule, not today's. This runs when an add-on is approved or a quote is
+     * filled in — after the booking was taken and before anything is paid — and re-resolving here
+     * would let a rate published in between reach a booking that was agreed under the old one.
+     */
+    const ruled = await this.db.one<{ commission_rule_id: string | null }>(q, 'SELECT commission_rule_id FROM bookings WHERE id = $1', [b.id]);
+    const commission = this.commission.amountOn(await this.commission.rateOfRule(q, ruled?.commission_rule_id ?? null), subtotal);
     await q.query(
       `UPDATE bookings SET amount_paise = $2, advance_paise = $3, commission_paise = $4, tax_paise = $5,
               snapshot = jsonb_set(snapshot, '{accepted}', $6::jsonb) WHERE id = $1`,
@@ -1434,10 +1450,9 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         }
       }
       await this.refund(client, bookingId, paid.razorpay_payment_id, amountPaise, 'admin');
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'booking.refund', 'booking', $2, $3, $4)`,
-        [adminId, bookingId, { refundPaise: b.refund_paise }, { refundPaise: b.refund_paise + amountPaise, amountPaise, reason, fromVendorPayout }],
-      );
+      await writeAudit(client, adminId, 'booking.refund', 'booking', bookingId,
+        { refundPaise: b.refund_paise },
+        { refundPaise: b.refund_paise + amountPaise, amountPaise, reason, fromVendorPayout });
       await notify(client, b.customer_id, 'payment_refunded', {
         en: { title: 'Refund on its way', body: `${rupees(amountPaise)} is being refunded to you: ${reason}` },
         hi: { title: 'पैसा वापस आ रहा है', body: `${rupees(amountPaise)} आपको वापस किया जा रहा है: ${reason}` },

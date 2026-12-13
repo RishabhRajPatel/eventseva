@@ -3,6 +3,7 @@ import { AppConfig, CONFIG } from '../config';
 import { AppError } from '../common/errors';
 import { Db, Queryable } from '../db/db.service';
 import { PAYMENT_GATEWAY, PaymentGateway } from './gateway';
+import { writeAudit } from '../admin/audit';
 
 /** Wait before attempt n+1 (minutes); after the last one the refund is marked failed and the team alerted. */
 const RETRY_MIN = [1, 5, 15, 60, 180, 360, 720];
@@ -140,9 +141,8 @@ export class RefundsService implements OnModuleInit, OnModuleDestroy {
         `INSERT INTO refunds (booking_id, razorpay_payment_id, amount_paise, reason) VALUES ($1, $2, $3, $4) RETURNING id`,
         [r.booking_id, r.razorpay_payment_id, r.amount_paise, `${r.reason}:retry`],
       );
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'refund.retry', 'booking', $2, $3, $4)`,
-        [adminId, r.booking_id, { refundId }, { newRefundId: row!.id, amountPaise: r.amount_paise }],
+      await writeAudit(client,
+        adminId, 'refund.retry', 'booking', r.booking_id, { refundId }, { newRefundId: row!.id, amountPaise: r.amount_paise },
       );
       return row!.id;
     });

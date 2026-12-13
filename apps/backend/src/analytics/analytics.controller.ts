@@ -6,28 +6,17 @@
 // event day because that is when a payout falls due. The two answer different questions and will
 // disagree; `moneyBasis` below says which one this is, so nobody has to guess.
 import { Controller, Get, HttpStatus, Query, UseGuards } from '@nestjs/common';
-import { IsOptional, Matches } from 'class-validator';
 import { AppError } from '../common/errors';
 import { Db } from '../db/db.service';
 import { Auth, AuthGuard } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/token.service';
 import { todayIst } from '../bookings/booking.rules';
 import { PartnerAppGuard } from '../partner/partner.controller';
+import { istRange, RangeQuery } from '../common/date-range';
 
 /** A timestamp column as the India day it fell on, the way every other date here is written. */
 const istDay = (column: string) => `(${column} AT TIME ZONE 'Asia/Kolkata')::date`;
 
-const DEFAULT_DAYS = 30;
-/** A year and a day, so "this November against last November" fits and nothing larger does. */
-const MAX_DAYS = 366;
-
-class RangeQuery {
-  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'from must look like 2026-11-13' }) from?: string;
-  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'to must look like 2026-11-13' }) to?: string;
-}
-
-const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
 const percent = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : null);
 
 /** Bookings that are money: the same two statuses the earnings page and the dashboard count. */
@@ -53,21 +42,10 @@ export class PartnerAnalyticsController {
     return v.id;
   }
 
-  /** The window asked for, or the last 30 days; never the future, never longer than a year. */
-  private range(query: RangeQuery, today = todayIst()) {
-    const to = query.to ?? today;
-    const from = query.from ?? addDays(to, -(DEFAULT_DAYS - 1));
-    if (from > to) throw new AppError('VALIDATION', 'The start of the range is after its end.', HttpStatus.BAD_REQUEST, { field: 'from' });
-    if (to > today) throw new AppError('VALIDATION', 'There are no numbers for days that have not happened.', HttpStatus.BAD_REQUEST, { field: 'to' });
-    const days = daysBetween(from, to);
-    if (days > MAX_DAYS) throw new AppError('VALIDATION', `A range can cover up to ${MAX_DAYS} days.`, HttpStatus.BAD_REQUEST, { field: 'from' });
-    return { from, to, days };
-  }
-
   @Get()
   async report(@Auth() auth: AuthContext, @Query() query: RangeQuery) {
     const vendorId = await this.vendorId(auth.userId);
-    const { from, to, days } = this.range(query);
+    const { from, to, days } = istRange(query, todayIst());
     const args = [vendorId, from, to];
 
     const views = await this.db.one<{ viewerDays: number; views: number }>(

@@ -1,9 +1,14 @@
 import { daysUntil, needsQuantity, priceBooking, refundPaise, refundPercent, slotsClash, todayIst } from '../src/bookings/booking.rules';
 
 describe('booking rules', () => {
+  /**
+   * The commission is handed in rather than worked out here: since Phase G it can belong to the
+   * platform, a category or one vendor, and can be a fixed amount rather than a share. What this
+   * still owns is the amount and the advance.
+   */
   it('prices from the unit price, never from the app', () => {
-    expect(priceBooking(45_000, 300, 25, 10)).toEqual({ amountPaise: 13_500_000, advancePaise: 3_375_000, commissionPaise: 1_350_000 });
-    expect(priceBooking(1_499_99, 1, 25, 10)).toEqual({ amountPaise: 149_999, advancePaise: 37_500, commissionPaise: 15_000 });
+    expect(priceBooking(45_000, 300, 25, 1_350_000)).toEqual({ amountPaise: 13_500_000, advancePaise: 3_375_000, commissionPaise: 1_350_000 });
+    expect(priceBooking(1_499_99, 1, 25, 15_000)).toEqual({ amountPaise: 149_999, advancePaise: 37_500, commissionPaise: 15_000 });
   });
 
   it('only counted units ask for a quantity', () => {

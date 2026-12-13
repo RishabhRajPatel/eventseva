@@ -46,13 +46,21 @@ export interface Money {
   commissionPaise: number;
 }
 
-/** The server always works out the price; the app never sends an amount. */
-export function priceBooking(unitPricePaise: number, quantity: number, advancePercent: number, commissionPercent: number): Money {
+/**
+ * The server always works out the price; the app never sends an amount.
+ *
+ * `commissionPaise` is passed in rather than derived from a percent: since Phase G the rate can be
+ * the platform's, a category's or one vendor's, and can be a fixed amount rather than a share, so
+ * working it out is `CommissionService`'s job and not this function's. What has not changed is the
+ * base it is a share of — the whole amount — because changing that would silently reprice every
+ * future slot booking.
+ */
+export function priceBooking(unitPricePaise: number, quantity: number, advancePercent: number, commissionPaise: number): Money {
   const amountPaise = unitPricePaise * quantity;
   return {
     amountPaise,
     advancePaise: Math.round((amountPaise * advancePercent) / 100),
-    commissionPaise: Math.round((amountPaise * commissionPercent) / 100),
+    commissionPaise,
   };
 }
 
