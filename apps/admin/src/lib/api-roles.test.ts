@@ -54,6 +54,7 @@ const SECTION_ROUTES: Record<Section, { file: string; method: string; path: stri
   bookings: { file: 'admin/admin-ops.controller.ts', method: 'Get', path: 'bookings' },
   payouts: { file: 'admin/admin-ops.controller.ts', method: 'Get', path: 'payouts' },
   disputes: { file: 'admin/reports.controller.ts', method: 'Get', path: 'disputes' },
+  escalations: { file: 'damage/damage.controller.ts', method: 'Get', path: '' },
   refunds: { file: 'admin/reports.controller.ts', method: 'Get', path: 'refunds' },
   refundRequests: { file: 'refunds/refund-requests.controller.ts', method: 'Get', path: '' },
   payments: { file: 'admin/reports.controller.ts', method: 'Get', path: 'payment-events' },

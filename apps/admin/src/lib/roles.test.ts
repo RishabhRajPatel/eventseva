@@ -6,8 +6,8 @@ const labels = (role: (typeof ADMIN_ROLES)[number]) => navFor(role).map((item) =
 
 test('nav is filtered by role', () => {
   assert.deepEqual(labels('super'), [
-    'Dashboard', 'Vendors', 'Photos', 'Car checks', 'Bookings', 'Payouts', 'Disputes', 'Refund requests', 'Refunds', 'Payment events', 'Commission dues', 'Commission rates',
-    'Overdue returns', 'Risk', 'Revenue', 'Vendor performance', 'Reports', 'Complaints', 'Users', 'Coupons', 'Featured', 'Categories', 'Packages', 'Settings', 'Cities',
+    'Dashboard', 'Vendors', 'Photos', 'Car checks', 'Bookings', 'Payouts', 'Disputes', 'Damage escalations', 'Refund requests', 'Refunds', 'Payment events', 'Commission dues',
+    'Commission rates', 'Overdue returns', 'Risk', 'Revenue', 'Vendor performance', 'Reports', 'Complaints', 'Users', 'Coupons', 'Featured', 'Categories', 'Packages', 'Settings', 'Cities',
     'Announcements', 'Inspiration', 'Audit log', 'My security',
   ]);
   // Every admin manages their own 2FA recovery codes.
@@ -15,12 +15,12 @@ test('nav is filtered by role', () => {
   // Support and finance chase late returns; only a super admin changes the money settings or the packages.
   // Support reads the risk queue and vendor scorecards; the revenue dashboard is finance’s own P&L.
   assert.deepEqual(labels('support'), [
-    'Dashboard', 'Vendors', 'Bookings', 'Disputes', 'Refund requests', 'Overdue returns', 'Risk', 'Vendor performance', 'Reports',
+    'Dashboard', 'Vendors', 'Bookings', 'Disputes', 'Damage escalations', 'Refund requests', 'Overdue returns', 'Risk', 'Vendor performance', 'Reports',
     'Complaints', 'Users', 'My security',
   ]);
   assert.deepEqual(labels('finance'), [
-    'Dashboard', 'Bookings', 'Payouts', 'Disputes', 'Refund requests', 'Refunds', 'Payment events', 'Commission dues', 'Commission rates',
-    'Overdue returns', 'Risk', 'Revenue', 'Vendor performance', 'Reports', 'Coupons', 'Featured', 'My security',
+    'Dashboard', 'Bookings', 'Payouts', 'Disputes', 'Damage escalations', 'Refund requests', 'Refunds', 'Payment events', 'Commission dues',
+    'Commission rates', 'Overdue returns', 'Risk', 'Revenue', 'Vendor performance', 'Reports', 'Coupons', 'Featured', 'My security',
   ]);
 });
 

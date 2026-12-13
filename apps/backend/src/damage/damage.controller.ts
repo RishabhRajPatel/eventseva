@@ -220,6 +220,7 @@ export class CustomerDamageController {
  * admin token.
  */
 @UseGuards(AdminGuard)
+@AdminRoles('support', 'finance', 'super')
 @Controller('v1/admin/damage-reports')
 export class AdminDamageController {
   constructor(private readonly damage: DamageService) {}
@@ -230,19 +231,16 @@ export class AdminDamageController {
    * has only changed how it should be read.
    */
   @Get()
-  @AdminRoles('support', 'finance', 'super')
   list(@Query() q: ReportListQuery) {
     return this.damage.list({}, q.status ? q : { ...q, statuses: ADMIN_QUEUE });
   }
 
   @Get(':id')
-  @AdminRoles('support', 'finance', 'super')
   get(@Param('id', ParseUUIDPipe) id: string) {
     return this.damage.get(id, {});
   }
 
   @Post(':id/comment')
-  @AdminRoles('support', 'finance', 'super')
   @HttpCode(HttpStatus.OK)
   comment(@Admin() admin: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: CommentDto) {
     return this.damage.comment({ userId: admin.adminId, role: 'admin' }, id, body.note);
@@ -250,7 +248,6 @@ export class AdminDamageController {
 
   /** Takes it up: escalated → under_review. Not a decision; nothing moves. */
   @Post(':id/review')
-  @AdminRoles('support', 'finance', 'super')
   @HttpCode(HttpStatus.OK)
   review(@Admin() admin: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: EscalateDto) {
     return this.damage.takeUp(admin.adminId, id, body.note);
@@ -258,7 +255,6 @@ export class AdminDamageController {
 
   /** Decides it: who is answerable, why, and the charge follows from that rather than the reverse. */
   @Post(':id/decide')
-  @AdminRoles('support', 'finance', 'super')
   @HttpCode(HttpStatus.OK)
   decide(@Admin() admin: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: ResolveDto) {
     return this.damage.resolve({ userId: admin.adminId, role: 'admin' }, id, body);

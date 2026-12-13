@@ -21,6 +21,7 @@ export type Section =
   | 'bookings'
   | 'payouts'
   | 'disputes'
+  | 'escalations'
   | 'refunds'
   | 'refundRequests'
   | 'payments'
@@ -64,6 +65,9 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { section: 'payouts', href: '/payouts', label: 'Payouts', badge: 'duePayouts' },
   // Rental / car charges the customer disputes, and refunds with their Razorpay result.
   { section: 'disputes', href: '/disputes', label: 'Disputes', badge: 'openDisputes' },
+  // Phase E: broken or missing items the vendor and the customer could not settle themselves.
+  // Deciding one is what waives the charge or lets it stand.
+  { section: 'escalations', href: '/escalations', label: 'Damage escalations' },
   // Money somebody has asked to have back, waiting on a decision.
   { section: 'refundRequests', href: '/refund-requests', label: 'Refund requests' },
   { section: 'refunds', href: '/refunds', label: 'Refunds' },
@@ -106,8 +110,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
 
 const SECTIONS: Record<Exclude<AdminRole, 'super'>, readonly Section[]> = {
   verifier: ['dashboard', 'vendors', 'photos', 'checks', 'security'],
-  support: ['dashboard', 'vendors', 'bookings', 'disputes', 'refundRequests', 'reports', 'complaints', 'users', 'overdue', 'risk', 'performance', 'security'],
-  finance: ['dashboard', 'bookings', 'payouts', 'disputes', 'refundRequests', 'refunds', 'payments', 'dues', 'commission', 'reports', 'coupons', 'featured', 'overdue', 'risk', 'revenue', 'performance', 'security'],
+  support: ['dashboard', 'vendors', 'bookings', 'disputes', 'escalations', 'refundRequests', 'reports', 'complaints', 'users', 'overdue', 'risk', 'performance', 'security'],
+  finance: ['dashboard', 'bookings', 'payouts', 'disputes', 'escalations', 'refundRequests', 'refunds', 'payments', 'dues', 'commission', 'reports', 'coupons', 'featured', 'overdue', 'risk', 'revenue', 'performance', 'security'],
 };
 
 export function canView(role: AdminRole, section: Section): boolean {
