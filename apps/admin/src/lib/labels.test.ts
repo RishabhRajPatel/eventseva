@@ -10,6 +10,8 @@ import {
   shortId,
   statusLabel,
   toQueryString,
+  vendorDecisionNeedsReason,
+  vendorDecisionPath,
   vendorDecisions,
   waitingFor,
 } from './labels.ts';
@@ -21,11 +23,18 @@ test('status labels, with a fallback for new statuses', () => {
 });
 
 test('vendor decisions match the API rules', () => {
-  assert.deepEqual(vendorDecisions('pending'), ['approve', 'reject', 'hold']);
-  assert.deepEqual(vendorDecisions('approved'), ['hold']);
-  assert.deepEqual(vendorDecisions('on_hold'), ['approve']);
+  assert.deepEqual(vendorDecisions('pending'), ['approve', 'reject', 'request_info', 'hold']);
+  // A live vendor is suspended, not "held": the word is what the audit row and the vendor both read.
+  assert.deepEqual(vendorDecisions('approved'), ['suspend']);
+  assert.deepEqual(vendorDecisions('on_hold'), ['request_info', 'reactivate']);
   assert.deepEqual(vendorDecisions('rejected'), []);
+  // A draft profile has not been submitted yet, so there is nothing to decide.
   assert.deepEqual(vendorDecisions('draft'), []);
+  assert.equal(vendorDecisionPath('request_info'), 'request-info');
+  assert.equal(vendorDecisionPath('suspend'), 'suspend');
+  assert.equal(vendorDecisionNeedsReason('approve'), false);
+  assert.equal(vendorDecisionNeedsReason('reactivate'), false);
+  assert.equal(vendorDecisionNeedsReason('request_info'), true);
 });
 
 test('payout actions match the API rules', () => {

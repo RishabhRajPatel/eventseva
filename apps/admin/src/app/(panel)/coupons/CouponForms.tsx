@@ -17,13 +17,69 @@ import {
   EMPTY_COUPON,
   istDay,
   type CouponEditForm,
+  type CouponLookup,
   type CouponForm,
 } from '@/lib/coupons';
 import { describeError } from '@/lib/errors';
 
 const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(14rem, 1fr))', gap: '1rem' } as const;
 
-export function CreateCoupon({ categories, categoriesFailed, onSaved }: { categories: PublicCategory[]; categoriesFailed: boolean; onSaved: () => void }) {
+/**
+ * A list of things a coupon is limited to, as checkboxes.
+ *
+ * Checkboxes rather than a `<select multiple>`: a multi-select needs ctrl-click to add a second
+ * item and silently clears the rest if you miss it, which on a money form is a mistake nobody
+ * notices until a coupon stops working in a city it was meant for.
+ */
+function Restriction<T extends string | number>({
+  id,
+  label,
+  hint,
+  options,
+  selected,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  options: { id: T; name: string }[];
+  selected: T[];
+  onChange: (next: T[]) => void;
+}) {
+  return (
+    <fieldset className="field">
+      <legend>{label}</legend>
+      <span className="hint">{hint}</span>
+      <div className="btn-row" style={{ flexWrap: 'wrap' }}>
+        {options.length === 0 ? <span className="muted small">Nothing to choose from.</span> : null}
+        {options.map((o) => (
+          <label key={String(o.id)} className="checkbox toggle">
+            <input
+              type="checkbox"
+              name={id}
+              checked={selected.includes(o.id)}
+              onChange={(e) => onChange(e.target.checked ? [...selected, o.id] : selected.filter((x) => x !== o.id))}
+            />
+            {o.name}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+export function CreateCoupon({
+  categories,
+  categoriesFailed,
+  lookup,
+  onSaved,
+}: {
+  categories: PublicCategory[];
+  categoriesFailed: boolean;
+  /** Cities and vendors for the restriction pickers; undefined while it loads. */
+  lookup?: CouponLookup;
+  onSaved: () => void;
+}) {
   const { toast } = useShell();
   const [form, setForm] = useState<CouponForm>(EMPTY_COUPON);
   const { setTried, onBlur, show, reset } = useFormErrors();
@@ -111,6 +167,22 @@ export function CreateCoupon({ categories, categoriesFailed, onSaved }: { catego
           <input type="date" className="input" value={form.validUntil} min={form.validFrom || undefined} onChange={(e) => set({ validUntil: e.target.value })} />
         </FormField>
       </div>
+      <Restriction
+        id="c-cities"
+        label="Cities"
+        hint="None ticked = every city. The event's city decides, not the vendor's."
+        options={lookup?.cities ?? []}
+        selected={form.cityIds}
+        onChange={(cityIds) => set({ cityIds })}
+      />
+      <Restriction
+        id="c-vendors"
+        label="Vendors"
+        hint="None ticked = every vendor."
+        options={lookup?.vendors ?? []}
+        selected={form.vendorIds}
+        onChange={(vendorIds) => set({ vendorIds })}
+      />
       <div className="btn-row">
         <label className="checkbox toggle">
           <input type="checkbox" checked={form.firstBookingOnly} onChange={(e) => set({ firstBookingOnly: e.target.checked })} />

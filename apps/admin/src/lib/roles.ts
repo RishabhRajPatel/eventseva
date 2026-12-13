@@ -22,8 +22,14 @@ export type Section =
   | 'payouts'
   | 'disputes'
   | 'refunds'
+  | 'refundRequests'
   | 'payments'
   | 'dues'
+  | 'commission'
+  | 'risk'
+  | 'revenue'
+  | 'performance'
+  | 'broadcasts'
   | 'checks'
   | 'reports'
   | 'complaints'
@@ -32,6 +38,7 @@ export type Section =
   | 'featured'
   | 'categories'
   | 'cities'
+  | 'inspiration'
   | 'packages'
   | 'settings'
   | 'overdue'
@@ -43,7 +50,7 @@ export interface NavItem {
   href: `/${string}`;
   label: string;
   /** Dashboard count shown as a badge next to the link. */
-  badge?: 'pendingVendors' | 'pendingMedia' | 'openComplaints' | 'duePayouts' | 'openAlerts' | 'pendingChecks' | 'openDisputes' | 'paymentProblems';
+  badge?: 'pendingVendors' | 'pendingMedia' | 'openComplaints' | 'duePayouts' | 'openAlerts' | 'pendingChecks' | 'openDisputes' | 'paymentProblems' | 'openRiskCases';
 }
 
 export const NAV_ITEMS: readonly NavItem[] = [
@@ -57,13 +64,24 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { section: 'payouts', href: '/payouts', label: 'Payouts', badge: 'duePayouts' },
   // Rental / car charges the customer disputes, and refunds with their Razorpay result.
   { section: 'disputes', href: '/disputes', label: 'Disputes', badge: 'openDisputes' },
+  // Money somebody has asked to have back, waiting on a decision.
+  { section: 'refundRequests', href: '/refund-requests', label: 'Refund requests' },
   { section: 'refunds', href: '/refunds', label: 'Refunds' },
   // Razorpay webhooks: failures and payments that were not confirmed (wrong amount, not captured).
   { section: 'payments', href: '/payment-events', label: 'Payment events', badge: 'paymentProblems' },
   // Commission on cash bookings that vendors still owe.
   { section: 'dues', href: '/commission-dues', label: 'Commission dues' },
+  // What EventSeva charges: platform-wide, per category or per vendor, each with its own period.
+  { section: 'commission', href: '/commission', label: 'Commission rates' },
   // Rentals and vehicles that should already be back; support chases these by hand.
   { section: 'overdue', href: '/overdue-returns', label: 'Overdue returns' },
+  // Behaviour worth a look. A score is never a verdict: nothing here blocks or suspends anybody,
+  // it only asks a person to read the file.
+  { section: 'risk', href: '/risk', label: 'Risk', badge: 'openRiskCases' },
+  // How the platform itself is doing: booked, collected and earned, kept apart.
+  { section: 'revenue', href: '/revenue', label: 'Revenue' },
+  // Vendor scorecards, blank where there is not enough data to say anything.
+  { section: 'performance', href: '/performance', label: 'Vendor performance' },
   { section: 'reports', href: '/reports', label: 'Reports' },
   { section: 'complaints', href: '/complaints', label: 'Complaints', badge: 'openComplaints' },
   { section: 'users', href: '/users', label: 'Users' },
@@ -76,6 +94,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
   // Commission, advance, GST and the default cancellation policy.
   { section: 'settings', href: '/settings', label: 'Settings' },
   { section: 'cities', href: '/cities', label: 'Cities' },
+  // One announcement reaches every customer or every vendor at once and cannot be taken back,
+  // which is why it sits with the other super-admin-only controls.
+  { section: 'broadcasts', href: '/broadcasts', label: 'Announcements' },
+  // Pictures every customer browses, so the same bar as categories and cities.
+  { section: 'inspiration', href: '/inspiration', label: 'Inspiration' },
   { section: 'audit', href: '/audit', label: 'Audit log' },
   // Every admin: their own 2FA recovery codes.
   { section: 'security', href: '/security', label: 'My security' },
@@ -83,8 +106,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
 
 const SECTIONS: Record<Exclude<AdminRole, 'super'>, readonly Section[]> = {
   verifier: ['dashboard', 'vendors', 'photos', 'checks', 'security'],
-  support: ['dashboard', 'vendors', 'bookings', 'disputes', 'reports', 'complaints', 'users', 'overdue', 'security'],
-  finance: ['dashboard', 'bookings', 'payouts', 'disputes', 'refunds', 'payments', 'dues', 'reports', 'coupons', 'featured', 'overdue', 'security'],
+  support: ['dashboard', 'vendors', 'bookings', 'disputes', 'refundRequests', 'reports', 'complaints', 'users', 'overdue', 'risk', 'performance', 'security'],
+  finance: ['dashboard', 'bookings', 'payouts', 'disputes', 'refundRequests', 'refunds', 'payments', 'dues', 'commission', 'reports', 'coupons', 'featured', 'overdue', 'risk', 'revenue', 'performance', 'security'],
 };
 
 export function canView(role: AdminRole, section: Section): boolean {
@@ -117,16 +140,24 @@ export type AdminAction =
   | 'featured.plans'
   | 'featured.grant'
   | 'booking.refund'
+  /** Publish or end a commission rate. Finance only, and the API asks for a fresh 2FA code. */
+  | 'commission.manage'
   | 'charge.resolve'
   | 'resource.verify'
   | 'alert.resolve'
   /** Read what a vendor changed on a service (price, rules, questions, plans, event types). */
-  | 'service.history';
+  | 'service.history'
+  /** Work a fraud case: assign, note, clear or mark as acted on. Records a decision; moves nothing. */
+  | 'risk.investigate'
+  /** Re-run the fraud detector by hand. A platform-wide job, so super only. */
+  | 'risk.scan'
+  /** Write and send an announcement. Super only, and the API asks for a fresh 2FA code to send. */
+  | 'broadcast.send';
 
 const ACTIONS: Record<Exclude<AdminRole, 'super'>, readonly AdminAction[]> = {
   verifier: ['vendor.decide', 'media.moderate', 'resource.verify', 'service.history'],
-  support: ['review.hide', 'complaint.manage', 'user.block', 'charge.resolve', 'alert.resolve', 'service.history'],
-  finance: ['payout.manage', 'coupon.manage', 'booking.refund', 'charge.resolve'],
+  support: ['review.hide', 'complaint.manage', 'user.block', 'charge.resolve', 'alert.resolve', 'service.history', 'risk.investigate'],
+  finance: ['payout.manage', 'coupon.manage', 'booking.refund', 'charge.resolve', 'commission.manage', 'risk.investigate'],
 };
 
 export function can(role: AdminRole, action: AdminAction): boolean {

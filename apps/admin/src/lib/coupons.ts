@@ -45,6 +45,13 @@ export interface CouponForm {
   validFrom: string;
   /** 'YYYY-MM-DD', optional (empty = no end). */
   validUntil: string;
+  /**
+   * Cities and vendors the coupon is limited to. **Empty means no restriction** — an empty list
+   * restricts nothing rather than everything, which is the reading that fails safe for the customer
+   * and loudly for the admin who meant the opposite.
+   */
+  cityIds: number[];
+  vendorIds: string[];
 }
 
 export const EMPTY_COUPON: CouponForm = {
@@ -62,6 +69,8 @@ export const EMPTY_COUPON: CouponForm = {
   perCustomerLimit: '1',
   validFrom: '',
   validUntil: '',
+  cityIds: [],
+  vendorIds: [],
 };
 
 export type CouponErrors = Partial<Record<keyof CouponForm, string>>;
@@ -115,7 +124,19 @@ export function couponBody(f: CouponForm) {
     perCustomerLimit: Number(f.perCustomerLimit),
     ...(f.validFrom ? { validFrom: istDayStart(f.validFrom) } : {}),
     ...(f.validUntil ? { validUntil: istDayEnd(f.validUntil) } : {}),
+    // Sent only when something is ticked: an empty list means "no restriction", and leaving the
+    // key out says that more plainly than an empty array does.
+    ...(f.cityIds.length ? { cityIds: f.cityIds } : {}),
+    ...(f.vendorIds.length ? { vendorIds: f.vendorIds } : {}),
   };
+}
+
+/** What the restriction pickers need: ids and names, from GET /v1/admin/lookup. */
+export interface CouponLookup {
+  /** Phase H: announcements target categories as well, from the same endpoint. */
+  categories: { id: number; name: string }[];
+  cities: { id: number; name: string }[];
+  vendors: { id: string; name: string }[];
 }
 
 /** What can change after creation (the code and discount are fixed). */

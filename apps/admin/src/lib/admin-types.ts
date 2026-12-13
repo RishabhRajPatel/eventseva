@@ -41,6 +41,16 @@ export interface Dashboard {
   smsBudgetPerDay: number;
   /** System alerts not resolved yet (GET /v1/admin/alerts). */
   openAlerts: number;
+  /**
+   * Phase H. Counts only — who is in the risk queue is behind the risk routes, which check a role.
+   * Optional because a panel build can be newer than the API it is talking to.
+   */
+  openRiskCases?: number;
+  highRiskCases?: number;
+  riskSignals24h?: number;
+  scheduledBroadcasts?: number;
+  /** Bookings this month by the event's city, same basis as the revenue page. */
+  topCities?: Array<{ id: number; name: string; bookings: number; grossPaise: number }>;
 }
 
 export interface AdminVendorRow {
