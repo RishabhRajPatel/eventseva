@@ -5,6 +5,7 @@
 // disputes them (silence for 48 h counts as accepted, an admin settles disputes), and the agreed
 // amount comes out of the security deposit before the rest is refunded.
 import { depositHeldSql } from '../bookings/cash.service';
+import { chargedOnLines } from '../bookings/line-charges';
 import { HandoverCodes } from '../engine/handover-code';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { AppError } from '../common/errors';
@@ -271,8 +272,19 @@ export class FulfilmentService {
       if (chosen.length !== lines.filter((l) => l.dispatched_qty > 0).length) {
         throw new AppError('VALIDATION', 'Count every item that was dispatched.', HttpStatus.BAD_REQUEST);
       }
-      // Answered charges from an earlier count of this return are replaced.
-      await client.query(`DELETE FROM booking_charges WHERE booking_id = $1 AND kind IN ('damage', 'missing') AND status IN ('proposed', 'disputed')`, [b.id]);
+      // Answered charges from an earlier count of this return are replaced — but **not** one a
+      // damage report raised. `damage_reports.charge_id` is ON DELETE SET NULL, so deleting it here
+      // would take the report's money away with nothing in the report's history saying so, and the
+      // report would then be free to ask for it again. A report's charge is the report's to waive.
+      await client.query(
+        `DELETE FROM booking_charges c
+          WHERE c.booking_id = $1 AND c.kind IN ('damage', 'missing') AND c.status IN ('proposed', 'disputed')
+            AND NOT EXISTS (SELECT 1 FROM damage_reports r WHERE r.charge_id = c.id)`,
+        [b.id],
+      );
+      // What the surviving report charges already ask for, by line. The count below bills only the
+      // headroom they leave, so a chair on a report and in the count is paid for once.
+      const already = await chargedOnLines(client, b.id);
       const deposit = await this.depositPaid(client, b.id);
       let charges = 0;
       for (const { line, input: i } of chosen) {
@@ -284,17 +296,26 @@ export class FulfilmentService {
           line.id, i.returned, i.damaged, i.missing, i.note?.trim() || null,
         ]);
         const listed = i.damaged * line.damage_paise + i.missing * (line.missing_paise || line.damage_paise);
-        if (i.chargePaise !== undefined && i.chargePaise > listed) {
-          throw new AppError('CHARGE_TOO_HIGH', `${line.item_snapshot.name}: at most ${rupees(listed)} by the agreed rates.`, HttpStatus.BAD_REQUEST, { lineId: line.id, maxPaise: listed });
+        // The ceiling is the line's, not this path's. Whatever a damage report is already asking
+        // for on this line comes off it first.
+        const claimed = already.get(line.id) ?? 0;
+        const ceiling = Math.max(0, listed - claimed);
+        if (i.chargePaise !== undefined && i.chargePaise > ceiling) {
+          throw new AppError('CHARGE_TOO_HIGH',
+            claimed > 0
+              ? `${line.item_snapshot.name}: at most ${rupees(ceiling)} — ${rupees(claimed)} of the ${rupees(listed)} agreed is already on a damage report.`
+              : `${line.item_snapshot.name}: at most ${rupees(listed)} by the agreed rates.`,
+            HttpStatus.BAD_REQUEST, { lineId: line.id, maxPaise: ceiling, listedPaise: listed, alreadyChargedPaise: claimed });
         }
-        const amount = i.chargePaise ?? listed;
+        const amount = i.chargePaise ?? ceiling;
         if (amount <= 0) continue;
         const parts = [i.damaged ? `${i.damaged} damaged × ${rupees(line.damage_paise)}` : '', i.missing ? `${i.missing} missing × ${rupees(line.missing_paise || line.damage_paise)}` : '']
           .filter(Boolean).join(', ');
+        const reduced = claimed > 0 ? ` (${rupees(claimed)} already on a damage report)` : amount < listed ? ` (reduced to ${rupees(amount)})` : '';
         await client.query(
-          `INSERT INTO booking_charges (booking_id, kind, description, qty, amount_paise, from_deposit, evidence_ids, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [b.id, i.missing ? 'missing' : 'damage', `${line.item_snapshot.name}: ${parts}${amount < listed ? ` (reduced to ${rupees(amount)})` : ''}`,
+          `INSERT INTO booking_charges (booking_id, booking_line_id, kind, description, qty, amount_paise, from_deposit, evidence_ids, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [b.id, line.id, i.missing ? 'missing' : 'damage', `${line.item_snapshot.name}: ${parts}${reduced}`,
             i.damaged + i.missing, amount, deposit > 0, this.checkPhotos(b.vendor_id, body.photos), actorId],
         );
         charges += amount;

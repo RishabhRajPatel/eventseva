@@ -15,6 +15,9 @@ import {
 
 const PAISE = 100_000_000;
 
+/** What the escalation queue holds: asked for by somebody, not yet decided by anybody. */
+const ADMIN_QUEUE: ReportStatus[] = ['escalated', 'under_review'];
+
 class OpenReportDto {
   @IsUUID() lineId: string;
   @IsIn(REPORT_KINDS) kind: 'damage' | 'missing';
@@ -207,16 +210,29 @@ export class CustomerDamageController {
 
 // ---------- the admin ----------
 
-/** The escalation queue: reports the two parties could not settle between them. */
-@UseGuards(AuthGuard, AdminGuard)
+/**
+ * The escalation queue: reports the two parties could not settle between them.
+ *
+ * `AdminGuard` alone, as every other admin controller does. This one stacked `AuthGuard` in front
+ * of it, and `AuthGuard` authenticates a *customer or partner* token — so it rejected every admin
+ * token with a 401 before `AdminGuard` ever ran, and the whole queue was unreachable. Nothing
+ * caught it: the service had tests, and no test had ever called these routes over HTTP with an
+ * admin token.
+ */
+@UseGuards(AdminGuard)
 @Controller('v1/admin/damage-reports')
 export class AdminDamageController {
   constructor(private readonly damage: DamageService) {}
 
+  /**
+   * The queue. With no `?status=`, it is everything waiting on the team — escalated and
+   * under_review together — because a report somebody has started on has not left the queue, it
+   * has only changed how it should be read.
+   */
   @Get()
   @AdminRoles('support', 'finance', 'super')
   list(@Query() q: ReportListQuery) {
-    return this.damage.list({}, { ...q, status: q.status ?? 'escalated' });
+    return this.damage.list({}, q.status ? q : { ...q, statuses: ADMIN_QUEUE });
   }
 
   @Get(':id')
@@ -230,6 +246,14 @@ export class AdminDamageController {
   @HttpCode(HttpStatus.OK)
   comment(@Admin() admin: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: CommentDto) {
     return this.damage.comment({ userId: admin.adminId, role: 'admin' }, id, body.note);
+  }
+
+  /** Takes it up: escalated → under_review. Not a decision; nothing moves. */
+  @Post(':id/review')
+  @AdminRoles('support', 'finance', 'super')
+  @HttpCode(HttpStatus.OK)
+  review(@Admin() admin: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: EscalateDto) {
+    return this.damage.takeUp(admin.adminId, id, body.note);
   }
 
   /** Decides it: who is answerable, why, and the charge follows from that rather than the reverse. */

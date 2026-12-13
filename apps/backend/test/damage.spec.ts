@@ -258,6 +258,153 @@ describe('damage, missing items and repair', () => {
     });
   });
 
+  // ---------- the two charge paths ----------
+  //
+  // A counted return bills the line the moment it is counted; a report on the same units bills it
+  // again. Until these were reconciled both charges stood, each perfectly ordinary on its own, and
+  // the customer was asked for the same three chairs twice.
+
+  describe('a counted return and a report on the same units', () => {
+    type Charge = { id: string; status: string; amountPaise: number; description: string };
+    const live = (charges: Charge[]) => charges.filter((c) => c.status !== 'waived');
+    const chargesOf = async (bookingId: string) =>
+      (await as(vendorToken).get(`/v1/partner/bookings/${bookingId}/rental`).expect(200)).body.charges as Charge[];
+
+    it('bill the three chairs once: the report takes the charge over from the count', async () => {
+      const b = await returned({ returned: 17, damaged: 3, missing: 0 });
+      // The count has already asked for 3 × ₹300 without anybody opening a report.
+      expect(live(await chargesOf(b.bookingId)).map((c) => c.amountPaise)).toEqual([90_000]);
+
+      const r = (await open(b.bookingId, { ...DAMAGE, lineId: b.lineId, qty: 3 }).expect(201)).body;
+      const { chargeId } = (await as(vendorToken).post(`/v1/partner/damage-reports/${r.id}/charge`, {}).expect(201)).body;
+
+      const after = await chargesOf(b.bookingId);
+      // Two rows, one sum: the count's charge gave way and says why.
+      expect(live(after).map((c) => c.amountPaise)).toEqual([90_000]);
+      expect(live(after)[0].id).toBe(chargeId);
+      const gaveWay = after.find((c) => c.id !== chargeId)!;
+      expect(gaveWay.status).toBe('waived');
+      expect(after.reduce((n, c) => n + (c.status === 'waived' ? 0 : c.amountPaise), 0)).toBe(90_000);
+    });
+
+    it('a part of the count survives when the report covers only part of it', async () => {
+      // 3 broken at ₹300 and 2 missing at ₹500 — the count asks for ₹1,700 in one go.
+      const b = await returned({ returned: 15, damaged: 3, missing: 2 });
+      expect(live(await chargesOf(b.bookingId)).map((c) => c.amountPaise)).toEqual([190_000]);
+
+      const r = (await open(b.bookingId, { ...DAMAGE, lineId: b.lineId, qty: 3 }).expect(201)).body;
+      await as(vendorToken).post(`/v1/partner/damage-reports/${r.id}/charge`, {}).expect(201);
+
+      // ₹900 moved onto the report; the ₹1,000 for the two missing chairs is still the count's.
+      const after = live(await chargesOf(b.bookingId));
+      expect(after.reduce((n, c) => n + c.amountPaise, 0)).toBe(190_000);
+      expect(after.map((c) => c.amountPaise).sort((x, y) => x - y)).toEqual([90_000, 100_000]);
+    });
+
+    it('a charge the customer has already answered is not quietly rewritten', async () => {
+      const b = await returned({ returned: 17, damaged: 3, missing: 0 });
+      const counted = live(await chargesOf(b.bookingId))[0];
+      await as(b.customerToken).post(`/v1/bookings/${b.bookingId}/charges/${counted.id}`, { decision: 'accept' }).expect(200);
+
+      const r = (await open(b.bookingId, { ...DAMAGE, lineId: b.lineId, qty: 3 }).expect(201)).body;
+      const err = (await as(vendorToken).post(`/v1/partner/damage-reports/${r.id}/charge`, {}).expect(409)).body.error;
+      expect(err.code).toBe('ALREADY_CHARGED');
+      expect(err.chargeId).toBe(counted.id);
+
+      // And the customer's ₹900 is exactly as they accepted it.
+      expect((await chargesOf(b.bookingId)).find((c) => c.id === counted.id)).toMatchObject({ status: 'accepted', amountPaise: 90_000 });
+    });
+
+    it('re-counting the return bills only what no report is asking for', async () => {
+      const b = await returned({ returned: 17, damaged: 3, missing: 0 });
+      const r = (await open(b.bookingId, { ...DAMAGE, lineId: b.lineId, qty: 3 }).expect(201)).body;
+      const { chargeId } = (await as(vendorToken).post(`/v1/partner/damage-reports/${r.id}/charge`, {}).expect(201)).body;
+
+      // The vendor counts again and finds two more short. The earlier count's charge is replaced;
+      // the report's is not — it is the report's to waive, and it keeps its evidence.
+      await as(vendorToken).post(`/v1/partner/bookings/${b.bookingId}/rental/return`, {
+        lines: [{ lineId: b.lineId, returned: 15, damaged: 3, missing: 2 }],
+      }).expect(200);
+
+      const after = live(await chargesOf(b.bookingId));
+      expect(after.find((c) => c.id === chargeId)).toMatchObject({ amountPaise: 90_000 });
+      // ₹1,900 is the whole line at the agreed rates; ₹900 of it is already on the report.
+      expect(after.reduce((n, c) => n + c.amountPaise, 0)).toBe(190_000);
+    });
+  });
+
+  // ---------- the escalation queue ----------
+
+  describe('an escalated report', () => {
+    const adminAs = (token: string) => ({
+      get: (url: string) => t.http().get(url).set('Authorization', `Bearer ${token}`),
+      post: (url: string, body: object = {}) => t.http().post(url).set('Authorization', `Bearer ${token}`).send(body),
+    });
+
+    const escalated = async () => {
+      const b = await returned({ returned: 17, damaged: 3, missing: 0 });
+      const r = (await open(b.bookingId, { ...DAMAGE, lineId: b.lineId, qty: 3 }).expect(201)).body;
+      await as(vendorToken).post(`/v1/partner/damage-reports/${r.id}/escalate`, { note: 'They will not answer.' }).expect(200);
+      return { ...b, reportId: r.id as string };
+    };
+
+    it('is in the queue, and taking it up says so without deciding anything', async () => {
+      const { reportId } = await escalated();
+      const admin = await t.adminLogin('support');
+
+      const queue = (await adminAs(admin).get('/v1/admin/damage-reports').expect(200)).body;
+      expect(queue.items.map((i: { id: string }) => i.id)).toContain(reportId);
+      expect(queue.items.find((i: { id: string }) => i.id === reportId).status).toBe('escalated');
+
+      const taken = (await adminAs(admin).post(`/v1/admin/damage-reports/${reportId}/review`, { note: 'Reading the photos.' }).expect(200)).body;
+      expect(taken.status).toBe('under_review');
+      // Still waiting on the team: started is not finished, and it must not drop out of the queue.
+      expect((await adminAs(admin).get('/v1/admin/damage-reports').expect(200)).body.items.map((i: { id: string }) => i.id)).toContain(reportId);
+      // Nothing was decided by looking at it.
+      expect(taken.responsibleParty).toBe('undetermined');
+      expect(taken.resolvedAt).toBeNull();
+    });
+
+    it('is taken up by an admin writing on it, without a second button', async () => {
+      const { reportId } = await escalated();
+      const admin = await t.adminLogin('support');
+      const after = (await adminAs(admin).post(`/v1/admin/damage-reports/${reportId}/comment`, { note: 'Asked the vendor for the dispatch photo.' }).expect(200)).body;
+      expect(after.status).toBe('under_review');
+      expect(after.history.map((h: { event: string }) => h.event)).toEqual(expect.arrayContaining(['escalated', 'comment', 'status_changed']));
+    });
+
+    it('stays the team\'s to close once they have started on it', async () => {
+      const { reportId } = await escalated();
+      const admin = await t.adminLogin('support');
+      await adminAs(admin).post(`/v1/admin/damage-reports/${reportId}/review`).expect(200);
+
+      const err = (await as(vendorToken).post(`/v1/partner/damage-reports/${reportId}/resolve`, {
+        responsibleParty: 'customer', resolution: 'We will settle it ourselves.',
+      }).expect(409)).body.error;
+      expect(err.code).toBe('REPORT_ESCALATED');
+
+      const decided = (await adminAs(admin).post(`/v1/admin/damage-reports/${reportId}/decide`, {
+        responsibleParty: 'shared', resolution: 'Half each: the stack was loaded badly and the venue floor was wet.',
+      }).expect(200)).body;
+      expect(decided).toMatchObject({ status: 'resolved', responsibleParty: 'shared' });
+    });
+
+    it('cannot be taken up before anybody escalated it', async () => {
+      const b = await returned({ returned: 17, damaged: 3, missing: 0 });
+      const r = (await open(b.bookingId, { ...DAMAGE, lineId: b.lineId, qty: 3 }).expect(201)).body;
+      const admin = await t.adminLogin('support');
+      expect((await adminAs(admin).post(`/v1/admin/damage-reports/${r.id}/review`).expect(409)).body.error.code).toBe('REPORT_NOT_ESCALATED');
+    });
+
+    it('is not the verifier\'s, and not a stranger\'s', async () => {
+      const { reportId } = await escalated();
+      await t.http().get('/v1/admin/damage-reports').expect(401);
+      const verifier = await t.adminLogin('verifier');
+      await adminAs(verifier).get('/v1/admin/damage-reports').expect(403);
+      await adminAs(verifier).post(`/v1/admin/damage-reports/${reportId}/review`).expect(403);
+    });
+  });
+
   // ---------- repair (STEP 6) ----------
 
   describe('repair', () => {

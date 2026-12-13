@@ -18,6 +18,7 @@ import { CloudinaryService } from '../media/cloudinary.service';
 import { StockService } from '../inventory/stock.service';
 import { notify } from '../notifications/notify';
 import { depositHeldSql } from '../bookings/cash.service';
+import { answeredCountCharge, supersedeCountCharge } from '../bookings/line-charges';
 import type { SignedUpload } from '../media/cloudinary.service';
 
 export const REPORT_KINDS = ['damage', 'missing'] as const;
@@ -247,13 +248,14 @@ export class DamageService {
   }
 
   /** A vendor's queue, or an admin's. Paged, because a busy yard accumulates these. */
-  async list(who: Who, opts: { status?: ReportStatus; open?: boolean; limit?: number; offset?: number } = {}) {
+  async list(who: Who, opts: { status?: ReportStatus; statuses?: ReportStatus[]; open?: boolean; limit?: number; offset?: number } = {}) {
     const limit = Math.min(Math.max(opts.limit ?? PAGE, 1), MAX_PAGE);
     const offset = Math.max(opts.offset ?? 0, 0);
+    const wanted = opts.status ? [opts.status] : opts.statuses?.length ? opts.statuses : null;
     const where = `($1::uuid IS NULL OR v.user_id = $1)
-      AND ($2::text IS NULL OR r.status = $2)
+      AND ($2::text[] IS NULL OR r.status = ANY($2::text[]))
       AND ($3::boolean IS NOT TRUE OR r.status = ANY($4::text[]))`;
-    const params = [who.vendorUserId ?? null, opts.status ?? null, opts.open ?? false, LIVE];
+    const params = [who.vendorUserId ?? null, wanted, opts.open ?? false, LIVE];
     const { rows } = await this.db.query(
       `SELECT ${COLUMNS}, cu.name AS "customerName", v.business_name AS "vendorName"
          FROM damage_reports r ${JOINS} JOIN users cu ON cu.id = b.customer_id
@@ -407,6 +409,12 @@ export class DamageService {
       const r = await this.lock(client, reportId, who);
       this.live(r, 'commented on');
       await this.log(client, reportId, 'comment', who.userId, who.role, note.trim(), {});
+      // An admin writing on an escalated report *is* taking it up; making them press a second
+      // button to say so would leave the queue lying about what nobody has looked at yet.
+      if (who.role === 'admin' && r.status === 'escalated') {
+        await client.query(`UPDATE damage_reports SET status = 'under_review', updated_at = now() WHERE id = $1`, [reportId]);
+        await this.log(client, reportId, 'status_changed', who.userId, 'admin', null, { status: 'under_review' });
+      }
     });
     return this.get(reportId, who);
   }
@@ -442,6 +450,42 @@ export class DamageService {
       await this.log(client, reportId, 'escalated', who.userId, who.role, note ?? null, {});
     });
     return this.get(reportId, who);
+  }
+
+  /**
+   * An admin takes an escalated report up: `escalated → under_review`.
+   *
+   * `under_review` was in `REPORT_STATUSES` from the first migration and nothing ever set it, so
+   * the queue could not tell a report nobody had opened yet from one somebody was already working
+   * through — which is the whole question a queue exists to answer. It is deliberately not a
+   * decision: nothing moves, no charge changes, and the report is still `LIVE`.
+   *
+   * Taking up a report twice is not an error; it is the same state, the same answer as escalating
+   * twice. Only an escalated or already-reviewed report can be taken up — an admin does not reach
+   * past the two parties into a report they are still settling between them.
+   */
+  async takeUp(adminId: string, reportId: string, note?: string) {
+    await this.db.tx(async (client) => {
+      const r = await this.lock(client, reportId, {});
+      this.live(r, 'reviewed');
+      if (r.status !== 'escalated' && r.status !== 'under_review') {
+        throw bad('REPORT_NOT_ESCALATED', 'This report has not been escalated to the EventSeva team.',
+          { status: r.status }, HttpStatus.CONFLICT);
+      }
+      if (r.status === 'under_review') return;
+      await client.query(`UPDATE damage_reports SET status = 'under_review', updated_at = now() WHERE id = $1`, [reportId]);
+      await this.log(client, reportId, 'status_changed', adminId, 'admin', note ?? null, { status: 'under_review' });
+      // Both parties asked for a decision; being told it is being looked at is the first half of
+      // the answer, and the silence between escalating and deciding is where support tickets come
+      // from.
+      for (const [userId, app] of [[r.customer_id, 'customer'], [r.vendor_user_id, 'partner']] as const) {
+        await notify(client, userId, 'damage_under_review', {
+          en: { title: 'EventSeva is reviewing the damage report', body: 'Someone from the team has taken it up. You will be told what they decide.' },
+          hi: { title: 'EventSeva नुक़सान की रिपोर्ट देख रहा है', body: 'टीम ने इसे देखना शुरू कर दिया है। फ़ैसला होते ही आपको बताया जाएगा।' },
+        }, { bookingId: r.booking_id, reportId }, app);
+      }
+    });
+    return this.get(reportId, {});
   }
 
   // ---------- repair (STEP 6) ----------
@@ -523,10 +567,37 @@ export class DamageService {
       const rate = r.kind === 'missing' ? line!.missing_paise : line!.damage_paise;
       const listed = rate * r.qty;
       if (listed <= 0) throw bad('NO_RATE', 'This item has no damage rate agreed in the booking, so nothing can be charged for it.', { lineId: r.booking_line_id });
+
       const amount = body.amountPaise ?? listed;
       if (amount <= 0) throw bad('VALIDATION', 'A charge has to be more than nothing.', { field: 'amountPaise' });
       if (amount > listed) {
         throw bad('CHARGE_TOO_HIGH', `At most ${listed} paise by the rates agreed in this booking.`, { maxPaise: listed, field: 'amountPaise' });
+      }
+
+      /**
+       * The other path billed this line too, and this is where the two are reconciled.
+       *
+       * `FulfilmentService.recordReturn` bills the counted return at the same agreed rates the
+       * moment the count is taken. A report opened afterwards is about *the same units* — the
+       * ceiling above is the per-unit rate agreed in the booking times the report's quantity, which
+       * is a slice of what the count already charged. Left alone, three broken chairs would carry
+       * two charges, each perfectly ordinary on its own, and the customer would be asked for the
+       * money twice.
+       *
+       * A report supersedes the count rather than adding to it: this charge carries the evidence,
+       * the argument and the decision trail, so it is the one that should stand. The count's charge
+       * is reduced by exactly what this one asks for, and waived when nothing of it is left.
+       *
+       * A count charge the customer has **already answered** is not quietly rewritten — accepting
+       * ₹1,700 and then finding it silently become ₹800 is worse than being refused. In that case
+       * the report is told to go through the charge that already exists.
+       */
+      const answered = await answeredCountCharge(client, r.booking_line_id);
+      if (answered) {
+        throw bad('ALREADY_CHARGED',
+          `The counted return already charged this item ${answered.amountPaise} paise and the customer has answered it. Settle that charge; do not raise a second one.`,
+          { lineId: r.booking_line_id, chargeId: answered.id, status: answered.status },
+          HttpStatus.CONFLICT);
       }
 
       // Whether a deposit is being held decides `from_deposit`, exactly as the return count decides
@@ -539,10 +610,10 @@ export class DamageService {
       );
       const charge = await this.db.one<{ id: string }>(
         client,
-        `INSERT INTO booking_charges (booking_id, kind, description, qty, amount_paise, from_deposit, evidence_ids, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        `INSERT INTO booking_charges (booking_id, booking_line_id, kind, description, qty, amount_paise, from_deposit, evidence_ids, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
         [
-          r.booking_id, r.kind, `${line!.name}: ${r.qty} ${r.kind === 'missing' ? 'not returned' : 'damaged'}${body.note?.trim() ? ` — ${body.note.trim()}` : ''}`,
+          r.booking_id, r.booking_line_id, r.kind, `${line!.name}: ${r.qty} ${r.kind === 'missing' ? 'not returned' : 'damaged'}${body.note?.trim() ? ` — ${body.note.trim()}` : ''}`,
           r.qty, amount, (deposit?.n ?? 0) > 0,
           // The photos already on the report are the charge's evidence; they are not copied into a
           // second place, only pointed at.
@@ -550,7 +621,14 @@ export class DamageService {
         ],
       );
       await client.query(`UPDATE damage_reports SET charge_id = $2, updated_at = now() WHERE id = $1`, [reportId, charge!.id]);
-      await this.log(client, reportId, 'cost_changed', vendorUserId, 'vendor', body.note ?? null, { chargeId: charge!.id, amountPaise: amount });
+
+      // …and the count's charge for this line gives way by exactly this much. The history says so,
+      // because a charge that shrank for a reason nobody recorded is the kind of thing a customer
+      // rings up about.
+      const gaveWay = await supersedeCountCharge(client, r.booking_line_id, amount, vendorUserId, reportId);
+      await this.log(client, reportId, 'cost_changed', vendorUserId, 'vendor', body.note ?? null, {
+        chargeId: charge!.id, amountPaise: amount, ...(gaveWay.reducedPaise ? { supersededPaise: gaveWay.reducedPaise, supersededCharges: gaveWay.charges } : {}),
+      });
     });
     return this.get(reportId, { vendorUserId });
   }
@@ -578,7 +656,7 @@ export class DamageService {
       const r = await this.lock(client, reportId, who.role === 'admin' ? {} : { vendorUserId: who.userId });
       this.live(r, 'resolved');
       // A vendor may settle their own report, but once it is with an admin it is the admin's to close.
-      if (who.role === 'vendor' && r.status === 'escalated') {
+      if (who.role === 'vendor' && (r.status === 'escalated' || r.status === 'under_review')) {
         throw bad('REPORT_ESCALATED', 'This report is with the EventSeva team. They will decide it.', { status: r.status }, HttpStatus.CONFLICT);
       }
       await client.query(
