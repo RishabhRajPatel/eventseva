@@ -2,20 +2,21 @@
 
 # EventSeva database tables
 
-59 tables in PostgreSQL. Money is always in paise (₹1 = 100); `day` columns are India dates.
+85 tables in PostgreSQL. Money is always in paise (₹1 = 100); `day` columns are India dates.
 Table descriptions come from `COMMENT ON TABLE` in the migrations.
 
 ## Contents
 
 - **Accounts and login:** [users](#users), [otp_requests](#otp_requests), [sessions](#sessions), [device_tokens](#device_tokens), [admin_users](#admin_users)
-- **Catalogue:** [cities](#cities), [categories](#categories)
+- **Catalogue:** [cities](#cities), [categories](#categories), [city_categories](#city_categories)
 - **Vendors:** [vendors](#vendors), [vendor_documents](#vendor_documents), [vendor_bank_accounts](#vendor_bank_accounts), [services](#services), [packages](#packages), [media](#media), [availability](#availability), [vendor_views](#vendor_views)
 - **Events and bookings:** [events](#events), [bookings](#bookings), [reviews](#reviews), [shortlists](#shortlists)
 - **Booking engine: resources, holds and changes:** [resources](#resources), [reservations](#reservations), [capacity_holds](#capacity_holds), [service_addons](#service_addons), [booking_addons](#booking_addons), [booking_inspections](#booking_inspections), [booking_charges](#booking_charges), [booking_changes](#booking_changes), [booking_events](#booking_events), [customer_licences](#customer_licences)
 - **Rental stock:** [item_categories](#item_categories), [inventory_items](#inventory_items), [booking_lines](#booking_lines), [inventory_movements](#inventory_movements)
-- **Money:** [payments](#payments), [refunds](#refunds), [payouts](#payouts), [coupons](#coupons), [coupon_redemptions](#coupon_redemptions), [featured_plans](#featured_plans), [featured_purchases](#featured_purchases)
-- **Messages, notifications and support:** [conversations](#conversations), [messages](#messages), [notifications](#notifications), [complaints](#complaints), [admin_audit_log](#admin_audit_log), [system_alerts](#system_alerts)
-- **Other:** [booking_state_history](#booking_state_history), [booking_state_moves](#booking_state_moves), [cash_receipts](#cash_receipts), [checkouts](#checkouts), [commission_dues](#commission_dues), [handover_codes](#handover_codes), [invoice_counters](#invoice_counters), [invoices](#invoices), [payment_orders](#payment_orders), [platform_settings](#platform_settings), [service_bundles](#service_bundles), [service_config_history](#service_config_history), [webhook_events](#webhook_events)
+- **Money:** [payments](#payments), [refunds](#refunds), [refund_requests](#refund_requests), [payouts](#payouts), [commission_rules](#commission_rules), [coupons](#coupons), [coupon_redemptions](#coupon_redemptions), [coupon_cities](#coupon_cities), [coupon_vendors](#coupon_vendors), [featured_plans](#featured_plans), [featured_purchases](#featured_purchases), [vendor_expenses](#vendor_expenses)
+- **Messages, notifications and support:** [conversations](#conversations), [messages](#messages), [notifications](#notifications), [complaints](#complaints), [disputes](#disputes), [dispute_events](#dispute_events), [dispute_evidence](#dispute_evidence), [admin_audit_log](#admin_audit_log), [system_alerts](#system_alerts), [broadcasts](#broadcasts), [broadcast_recipients](#broadcast_recipients)
+- **Risk and investigation:** [risk_signals](#risk_signals), [risk_cases](#risk_cases), [risk_case_signals](#risk_case_signals), [risk_case_events](#risk_case_events)
+- **Other:** [booking_state_history](#booking_state_history), [booking_state_moves](#booking_state_moves), [cash_receipts](#cash_receipts), [checkouts](#checkouts), [commission_dues](#commission_dues), [damage_evidence](#damage_evidence), [damage_report_events](#damage_report_events), [damage_reports](#damage_reports), [delivery_runs](#delivery_runs), [event_budget_categories](#event_budget_categories), [event_expenses](#event_expenses), [event_tasks](#event_tasks), [handover_codes](#handover_codes), [inspiration_categories](#inspiration_categories), [inspiration_items](#inspiration_items), [inspiration_saves](#inspiration_saves), [invoice_counters](#invoice_counters), [invoices](#invoices), [payment_orders](#payment_orders), [platform_settings](#platform_settings), [service_bundles](#service_bundles), [service_config_history](#service_config_history), [vendor_expense_events](#vendor_expense_events), [webhook_events](#webhook_events)
 
 ## Allowed values (enums)
 
@@ -48,6 +49,7 @@ Everyone who logs in with a phone number: customers and vendors (a vendor is a u
 | `is_blocked` | boolean | yes | `false` |  |
 | `deleted_at` | timestamp with time zone |  |  |  |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
+| `announcements_opt_out` | boolean | yes | `false` | Switches off admin broadcasts. Transactional notifications (bookings, payments, handover) are unaffected. |
 
 <details><summary>Rules and indexes</summary>
 
@@ -188,14 +190,29 @@ Service types (DJ & Sound, Cook & Catering …), managed by super admins. Hidden
 | `booking_type` | text | yes | `'slot'::text` | How new services in this category are booked (slot, time_window, rental, per_person, staffing, appointment, transport, quote) |
 | `group_key` | text | yes | `'other'::text` |  |
 | `template` | jsonb | yes | `'{}'::jsonb` | Vendor attributes, customer questions and default rules for this kind of service; checked by checkTemplate() |
+| `parent_id` | integer |  |  | → [categories](#categories).id |
+| `image_url` | text |  |  |  |
 
 <details><summary>Rules and indexes</summary>
 
+- Check: `CHECK (((image_url IS NULL) OR (image_url ~ '^https://'::text)))`
+- Check: `CHECK (((parent_id IS NULL) OR (parent_id <> id)))`
 - Check: `CHECK ((booking_type = ANY (ARRAY['slot'::text, 'time_window'::text, 'rental'::text, 'per_person'::text, 'staffing'::text, 'appointment'::text, 'transport'::text, 'quote'::text])))`
 - Check: `CHECK ((group_key = ANY (ARRAY['wedding'::text, 'entertainment'::text, 'catering'::text, 'transport'::text, 'wedding_services'::text, 'other'::text])))`
 - Unique: `UNIQUE (slug)`
+- Index: `CREATE INDEX ON categories USING btree (parent_id, sort_order) WHERE (parent_id IS NOT NULL)`
 
 </details>
+
+### city_categories
+
+_No description yet._
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `city_id` | integer | yes |  | primary key; → [cities](#cities).id |
+| `category_id` | integer | yes |  | primary key; → [categories](#categories).id |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
 
 ## Vendors
 
@@ -225,9 +242,12 @@ A business profile owned by one user. status: draft → pending → approved / r
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `service_radius_km` | integer |  |  | Usual travel range from the vendor's location; null = not set |
 | `gstin` | text |  |  | The vendor's GST number, if registered; customer invoices are tax invoices only with it |
+| `info_requested_at` | timestamp with time zone |  |  |  |
+| `info_requested` | text |  |  | What a verifier asked the vendor to send or fix, when the profile was returned for more information rather than rejected |
 
 <details><summary>Rules and indexes</summary>
 
+- Check: `CHECK (((info_requested IS NULL) OR (length(info_requested) <= 500)))`
 - Check: `CHECK (((service_radius_km >= 1) AND (service_radius_km <= 500)))`
 - Check: `CHECK ((gstin ~ '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$'::text))`
 - Unique: `UNIQUE (user_id)`
@@ -508,6 +528,7 @@ One vendor booked for one event and slot. requested → accepted → confirmed (
 | `state` | booking_state | yes |  | Lifecycle state, set by the database from status, fulfilment and disputed charges; see booking_state_moves |
 | `pay_mode` | text | yes | `'online'::text` | online: advance, balance and deposit through Razorpay. cash: everything is paid to the vendor in person; confirmed when the vendor accepts |
 | `overdue_reminded_at` | timestamp with time zone |  |  | Last time both sides were reminded that the return is late; null until the first reminder |
+| `commission_rule_id` | uuid |  |  | → [commission_rules](#commission_rules).id; The commission_rules row this booking's commission_paise was computed from. Written once, at creation; null for bookings made before Phase G |
 
 <details><summary>Rules and indexes</summary>
 
@@ -524,6 +545,7 @@ One vendor booked for one event and slot. requested → accepted → confirmed (
 - Check: `CHECK ((tax_paise >= 0))`
 - Index: `CREATE INDEX ON bookings USING btree (customer_id, created_at DESC)`
 - Index: `CREATE INDEX ON bookings USING btree (customer_id) WHERE (status = 'requested'::booking_status)`
+- Index: `CREATE INDEX ON bookings USING btree (day, status)`
 - Index: `CREATE INDEX ON bookings USING btree (group_id) WHERE (group_id IS NOT NULL)`
 - Index: `CREATE UNIQUE INDEX ON bookings USING btree (customer_id, idempotency_key) WHERE (idempotency_key IS NOT NULL)`
 - Index: `CREATE INDEX ON bookings USING btree (vendor_id, occupy_from, occupy_until) WHERE (status = ANY (ARRAY['requested'::booking_status, 'accepted'::booking_status, 'confirmed'::booking_status]))`
@@ -562,6 +584,7 @@ One rating and comment per completed booking, with an optional vendor reply. Hid
 - Unique: `UNIQUE (booking_id)`
 - Index: `CREATE INDEX ON reviews USING btree (customer_id)`
 - Index: `CREATE INDEX ON reviews USING btree (vendor_id, created_at DESC) WHERE (NOT is_hidden)`
+- Index: `CREATE INDEX ON reviews USING btree (vendor_id, rating) WHERE (NOT is_hidden)`
 
 </details>
 
@@ -599,14 +622,17 @@ Vehicles, drivers, staff, artists, halls and equipment sets that one booking at 
 | `reject_reason` | text |  |  |  |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `user_id` | uuid |  |  | → [users](#users).id; For a driver or staff member who logs in: the account they use. NULL means the vendor records this person's work on their behalf |
 
 <details><summary>Rules and indexes</summary>
 
 - Check: `CHECK ((kind = ANY (ARRAY['vehicle'::text, 'driver'::text, 'staff'::text, 'artist'::text, 'venue'::text, 'equipment'::text, 'crew'::text])))`
 - Check: `CHECK ((status = ANY (ARRAY['active'::text, 'maintenance'::text, 'inactive'::text])))`
 - Check: `CHECK ((verification = ANY (ARRAY['not_required'::text, 'pending'::text, 'approved'::text, 'rejected'::text, 'suspended'::text])))`
+- Index: `CREATE INDEX ON resources USING btree (user_id) WHERE (user_id IS NOT NULL)`
 - Index: `CREATE UNIQUE INDEX ON resources USING btree (upper((attributes ->> 'registration'::text))) WHERE (kind = 'vehicle'::text)`
 - Index: `CREATE INDEX ON resources USING btree (vendor_id, kind)`
+- Index: `CREATE UNIQUE INDEX ON resources USING btree (vendor_id, user_id) WHERE (user_id IS NOT NULL)`
 
 </details>
 
@@ -652,6 +678,7 @@ Quantities taken from a pool for a time (item:<id> stock, staff:<kind> head-coun
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `until_returned` | boolean | yes | `false` | Stock dispatched and not yet checked back in: blocks the pool past the end of its period |
 | `note` | text |  |  | A vendor's own block (no booking): why the stock is unavailable |
+| `released_at` | timestamp with time zone |  |  | When this hold stopped blocking the pool. Backfilled to created_at for holds released before 2026-11-20, so an old row does not claim to be live |
 
 <details><summary>Rules and indexes</summary>
 
@@ -661,6 +688,7 @@ Quantities taken from a pool for a time (item:<id> stock, staff:<kind> head-coun
 - Check: `CHECK ((status = ANY (ARRAY['hold'::text, 'active'::text, 'released'::text, 'expired'::text])))`
 - Index: `CREATE INDEX ON capacity_holds USING btree (booking_id)`
 - Index: `CREATE INDEX ON capacity_holds USING gist (pool_key, period) WHERE (status = ANY (ARRAY['hold'::text, 'active'::text]))`
+- Index: `CREATE INDEX ON capacity_holds USING btree (pool_key, created_at DESC)`
 
 </details>
 
@@ -733,7 +761,7 @@ Condition at handover and return (odometer, fuel, damage, counts, photos) and th
 
 - Check: `CHECK ((confirmed_by = 'code'::text))`
 - Check: `CHECK ((customer_ack = ANY (ARRAY['agreed'::text, 'disputed'::text])))`
-- Check: `CHECK ((phase = ANY (ARRAY['handover'::text, 'return'::text, 'dispatch'::text, 'delivery'::text])))`
+- Check: `CHECK ((phase = ANY (ARRAY['handover'::text, 'return'::text, 'dispatch'::text, 'delivery'::text, 'pickup'::text])))`
 - Unique: `UNIQUE (booking_id, phase)`
 
 </details>
@@ -764,6 +792,7 @@ Extra charges after the service (km, hours, late return, damage …): proposed b
 - Check: `CHECK ((amount_paise > 0))`
 - Check: `CHECK ((kind = ANY (ARRAY['extra_km'::text, 'extra_hours'::text, 'late_return'::text, 'waiting'::text, 'toll'::text, 'parking'::text, 'fuel'::text, 'damage'::text, 'missing'::text, 'cleaning'::text, 'extension'::text, 'guest_change'::text, 'other'::text])))`
 - Check: `CHECK ((status = ANY (ARRAY['proposed'::text, 'accepted'::text, 'disputed'::text, 'waived'::text, 'resolved'::text])))`
+- Index: `CREATE INDEX ON booking_charges USING btree (booking_id) WHERE (status = ANY (ARRAY['accepted'::text, 'resolved'::text]))`
 - Index: `CREATE INDEX ON booking_charges USING btree (booking_id)`
 
 </details>
@@ -880,7 +909,6 @@ Rental stock (plates, chairs, speakers, coolers …): how many exist, how many a
 | `name` | text | yes |  |  |
 | `unit` | text | yes | `'piece'::text` |  |
 | `total_qty` | integer | yes |  |  |
-| `repair_qty` | integer | yes | `0` | Units out of use (damaged, being repaired or cleaned); not bookable |
 | `rent_paise` | integer | yes | `0` |  |
 | `rent_per` | text | yes | `'booking'::text` |  |
 | `deposit_paise` | integer | yes | `0` |  |
@@ -900,9 +928,13 @@ Rental stock (plates, chairs, speakers, coolers …): how many exist, how many a
 | `max_days` | integer |  |  |  |
 | `deleted_at` | timestamp with time zone |  |  | Removed by the vendor but kept because bookings or stock records point to it |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `damaged_qty` | integer | yes | `0` | Units broken and not bookable: waiting to be repaired or written off |
+| `maintenance_qty` | integer | yes | `0` | Units out for cleaning or servicing and expected back; not bookable |
+| `repair_qty` | integer | yes | `(damaged_qty + maintenance_qty)` | Units out of use (damaged + maintenance), never bookable. Generated: write to the two columns it sums |
 
 <details><summary>Rules and indexes</summary>
 
+- Check: `CHECK (((damaged_qty + maintenance_qty) <= total_qty))`
 - Check: `CHECK (((deleted_at IS NULL) OR (NOT is_active)))`
 - Check: `CHECK (((length(unit) >= 1) AND (length(unit) <= 20)))`
 - Check: `CHECK (((max_days IS NULL) OR ((max_days >= 1) AND (max_days <= 60))))`
@@ -911,17 +943,18 @@ Rental stock (plates, chairs, speakers, coolers …): how many exist, how many a
 - Check: `CHECK (((min_days >= 1) AND (min_days <= 60)))`
 - Check: `CHECK ((condition = ANY (ARRAY['new'::text, 'good'::text, 'used'::text, 'needs_repair'::text])))`
 - Check: `CHECK ((damage_paise >= 0))`
+- Check: `CHECK ((damaged_qty >= 0))`
 - Check: `CHECK ((deposit_paise >= 0))`
 - Check: `CHECK ((length(description) <= 1000))`
 - Check: `CHECK ((length(quality_label) <= 30))`
+- Check: `CHECK ((maintenance_qty >= 0))`
 - Check: `CHECK ((min_qty >= 1))`
 - Check: `CHECK ((missing_paise >= 0))`
 - Check: `CHECK ((quality = ANY (ARRAY['basic'::text, 'standard'::text, 'premium'::text, 'custom'::text])))`
 - Check: `CHECK ((rent_paise >= 0))`
 - Check: `CHECK ((rent_per = ANY (ARRAY['booking'::text, 'day'::text])))`
-- Check: `CHECK ((repair_qty <= total_qty))`
-- Check: `CHECK ((repair_qty >= 0))`
 - Check: `CHECK ((total_qty >= 0))`
+- Index: `CREATE INDEX ON inventory_items USING btree (vendor_id) WHERE ((deleted_at IS NULL) AND ((damaged_qty > 0) OR (maintenance_qty > 0) OR (condition = 'needs_repair'::text)))`
 - Index: `CREATE INDEX ON inventory_items USING btree (vendor_id, category_id) WHERE is_active`
 - Index: `CREATE INDEX ON inventory_items USING btree (vendor_id)`
 - Index: `CREATE UNIQUE INDEX ON inventory_items USING btree (vendor_id, lower(name)) WHERE (deleted_at IS NULL)`
@@ -951,14 +984,18 @@ Items a rental booking takes from stock and their trip: loaded → dispatched �
 | `delivered_qty` | integer | yes | `0` |  |
 | `note` | text |  |  |  |
 | `verified_at` | timestamp with time zone |  |  |  |
+| `dispatch_condition` | text |  |  | The condition these units were in when they left the yard; the "before" a damage report is argued against |
+| `dispatch_note` | text |  |  | Defects the item already had at dispatch, written down so they are not charged for later |
 
 <details><summary>Rules and indexes</summary>
 
 - Check: `CHECK ((((returned_qty + damaged_qty) + missing_qty) <= dispatched_qty))`
+- Check: `CHECK (((dispatch_note IS NULL) OR (length(dispatch_note) <= 500)))`
 - Check: `CHECK (((loaded_qty <= qty) AND (dispatched_qty <= loaded_qty) AND (delivered_qty <= dispatched_qty)))`
 - Check: `CHECK ((damage_paise >= 0))`
 - Check: `CHECK ((damaged_qty >= 0))`
 - Check: `CHECK ((delivered_qty >= 0))`
+- Check: `CHECK ((dispatch_condition = ANY (ARRAY['new'::text, 'good'::text, 'used'::text, 'needs_repair'::text])))`
 - Check: `CHECK ((dispatched_qty >= 0))`
 - Check: `CHECK ((length(note) <= 500))`
 - Check: `CHECK ((loaded_qty >= 0))`
@@ -972,7 +1009,7 @@ Items a rental booking takes from stock and their trip: loaded → dispatched �
 
 ### inventory_movements
 
-Every change to rental stock: dispatch, return, damage, missing, repair, write-off
+Every physical change to rental stock — opening count, additions, removals, damage, repair, maintenance, service, write-off, dispatch and return — with the bucket it moved and that bucket either side. Reservations and releases are not duplicated here: capacity_holds already records them
 
 | Column | Type | Required | Default | Notes |
 |---|---|---|---|---|
@@ -981,13 +1018,20 @@ Every change to rental stock: dispatch, return, damage, missing, repair, write-o
 | `booking_id` | uuid |  |  | → [bookings](#bookings).id |
 | `kind` | text | yes |  |  |
 | `qty` | integer | yes |  |  |
-| `note` | text |  |  |  |
+| `note` | text |  |  | Why it moved, in the vendor's words; required for a manual adjustment |
 | `actor_id` | uuid |  |  |  |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
+| `bucket` | text |  |  | Which stock number moved: total, damaged or maintenance. NULL for dispatch/return, which move units without changing a bucket |
+| `prev_qty` | integer |  |  | That bucket before the movement (NULL on rows written before 2026-11-20) |
+| `new_qty` | integer |  |  | That bucket after the movement; always prev_qty ± qty |
 
 <details><summary>Rules and indexes</summary>
 
-- Check: `CHECK ((kind = ANY (ARRAY['dispatch'::text, 'return'::text, 'damaged'::text, 'missing'::text, 'repaired'::text, 'written_off'::text, 'added'::text, 'removed'::text])))`
+- Check: `CHECK ((((prev_qty IS NULL) = (new_qty IS NULL)) AND ((prev_qty IS NULL) OR (bucket IS NOT NULL)) AND ((prev_qty IS NULL) OR (abs((new_qty - prev_qty)) = qty))))`
+- Check: `CHECK ((bucket = ANY (ARRAY['total'::text, 'damaged'::text, 'maintenance'::text])))`
+- Check: `CHECK ((kind = ANY (ARRAY['dispatch'::text, 'return'::text, 'damaged'::text, 'missing'::text, 'repaired'::text, 'written_off'::text, 'added'::text, 'removed'::text, 'initial'::text, 'maintenance'::text, 'serviced'::text, 'adjusted'::text])))`
+- Check: `CHECK ((new_qty >= 0))`
+- Check: `CHECK ((prev_qty >= 0))`
 - Check: `CHECK ((qty > 0))`
 - Index: `CREATE INDEX ON inventory_movements USING btree (inventory_item_id, created_at DESC)`
 
@@ -1023,6 +1067,7 @@ Razorpay orders and payments for booking advances, and refunds (type = refund).
 - Index: `CREATE INDEX ON payments USING btree (booking_id)`
 - Index: `CREATE UNIQUE INDEX ON payments USING btree (order_group_id, booking_id) WHERE (order_group_id IS NOT NULL)`
 - Index: `CREATE INDEX ON payments USING btree (created_at) WHERE (status = 'created'::payment_status)`
+- Index: `CREATE INDEX ON payments USING btree (paid_at) WHERE (status = ANY (ARRAY['paid'::payment_status, 'refunded'::payment_status]))`
 - Index: `CREATE UNIQUE INDEX ON payments USING btree (razorpay_payment_id) WHERE (order_group_id IS NULL)`
 
 </details>
@@ -1056,6 +1101,50 @@ Refund queue: every refund is recorded here first and sent to Razorpay after the
 
 </details>
 
+### refund_requests
+
+A request for money back on a booking: who asked, why, how much, who decided, and the queued refund it produced. One live request per booking
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `booking_id` | uuid | yes |  | → [bookings](#bookings).id |
+| `dispute_id` | uuid |  |  | → [disputes](#disputes).id |
+| `requested_by_role` | text | yes |  |  |
+| `requested_by` | uuid |  |  |  |
+| `reason` | text | yes |  |  |
+| `amount_paise` | integer | yes |  |  |
+| `from_vendor_payout` | boolean | yes | `false` |  |
+| `status` | text | yes | `'pending'::text` |  |
+| `decided_by` | uuid |  |  | → [admin_users](#admin_users).id |
+| `decided_at` | timestamp with time zone |  |  |  |
+| `decision_note` | text |  |  |  |
+| `refund_id` | uuid |  |  | → [refunds](#refunds).id |
+| `processed_at` | timestamp with time zone |  |  |  |
+| `last_error` | text |  |  |  |
+| `idempotency_key` | text |  |  |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((amount_paise > 0) AND (amount_paise <= 100000000)))`
+- Check: `CHECK (((decided_at IS NULL) = (decided_by IS NULL)))`
+- Check: `CHECK (((decision_note IS NULL) OR (length(decision_note) <= 500)))`
+- Check: `CHECK (((idempotency_key IS NULL) OR ((length(idempotency_key) >= 8) AND (length(idempotency_key) <= 120))))`
+- Check: `CHECK (((length(btrim(reason)) >= 3) AND (length(btrim(reason)) <= 500)))`
+- Check: `CHECK (((status <> 'processed'::text) OR (refund_id IS NOT NULL)))`
+- Check: `CHECK (((status = 'pending'::text) = (decided_at IS NULL)))`
+- Check: `CHECK (((status = 'processed'::text) = (processed_at IS NOT NULL)))`
+- Check: `CHECK ((requested_by_role = ANY (ARRAY['customer'::text, 'vendor'::text, 'admin'::text])))`
+- Check: `CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'processed'::text, 'failed'::text])))`
+- Index: `CREATE INDEX ON refund_requests USING btree (booking_id, created_at DESC)`
+- Index: `CREATE UNIQUE INDEX ON refund_requests USING btree (idempotency_key) WHERE (idempotency_key IS NOT NULL)`
+- Index: `CREATE UNIQUE INDEX ON refund_requests USING btree (booking_id) WHERE (status = ANY (ARRAY['pending'::text, 'approved'::text]))`
+- Index: `CREATE INDEX ON refund_requests USING btree (created_at) WHERE (status = ANY (ARRAY['pending'::text, 'approved'::text]))`
+
+</details>
+
 ### payouts
 
 What EventSeva owes a vendor for a completed booking (advance − commission − deductions), and when it was paid.
@@ -1078,7 +1167,47 @@ What EventSeva owes a vendor for a completed booking (advance − commission −
 - Unique: `UNIQUE (razorpay_transfer_id)`
 - Index: `CREATE UNIQUE INDEX ON payouts USING btree (booking_id)`
 - Index: `CREATE INDEX ON payouts USING btree (status, release_after)`
+- Index: `CREATE INDEX ON payouts USING btree (vendor_id, created_at DESC)`
 - Index: `CREATE INDEX ON payouts USING btree (vendor_id, release_after DESC)`
+
+</details>
+
+### commission_rules
+
+What EventSeva charges, by platform, category or vendor, over a period. Most specific wins; two rules for one target can never overlap in time
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `scope` | text | yes |  |  |
+| `category_id` | integer |  |  | → [categories](#categories).id |
+| `vendor_id` | uuid |  |  | → [vendors](#vendors).id |
+| `kind` | text | yes |  |  |
+| `percent` | numeric(5,2) |  |  |  |
+| `fixed_paise` | integer |  |  |  |
+| `effective_from` | timestamp with time zone | yes |  |  |
+| `effective_to` | timestamp with time zone |  |  | Null means until further notice. A rule is never edited in place — it is closed and a new one starts |
+| `note` | text |  |  |  |
+| `created_by` | uuid | yes |  | → [admin_users](#admin_users).id |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `scope_key` | text |  | `
+CASE scope
+    WHEN 'platform'::text THEN 'platform'::text
+    WHEN 'category'::text THEN ('category:'::text \|\| category_id)
+    ELSE ('vendor:'::text \|\| vendor_id)
+END` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK ((((kind = 'percent'::text) AND (percent IS NOT NULL) AND (fixed_paise IS NULL)) OR ((kind = 'fixed'::text) AND (fixed_paise IS NOT NULL) AND (percent IS NULL))))`
+- Check: `CHECK ((((scope = 'platform'::text) AND (category_id IS NULL) AND (vendor_id IS NULL)) OR ((scope = 'category'::text) AND (category_id IS NOT NULL) AND (vendor_id IS NULL)) OR ((scope = 'vendor'::text) AND (vendor_id IS NOT NULL) AND (category_id IS NULL))))`
+- Check: `CHECK (((effective_to IS NULL) OR (effective_to > effective_from)))`
+- Check: `CHECK (((fixed_paise >= 0) AND (fixed_paise <= 100000000)))`
+- Check: `CHECK (((note IS NULL) OR (length(note) <= 300)))`
+- Check: `CHECK (((percent >= (0)::numeric) AND (percent <= (100)::numeric)))`
+- Check: `CHECK ((kind = ANY (ARRAY['percent'::text, 'fixed'::text])))`
+- Check: `CHECK ((scope = ANY (ARRAY['platform'::text, 'category'::text, 'vendor'::text])))`
+- Index: `CREATE INDEX ON commission_rules USING btree (scope_key, effective_from DESC)`
 
 </details>
 
@@ -1146,6 +1275,24 @@ A coupon on a booking: applied (held until payment), used (paid) or released (gi
 
 </details>
 
+### coupon_cities
+
+Cities a coupon is limited to. No rows at all means every city — an empty restriction list restricts nothing
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `coupon_id` | integer | yes |  | primary key; → [coupons](#coupons).id |
+| `city_id` | integer | yes |  | primary key; → [cities](#cities).id |
+
+### coupon_vendors
+
+Vendors a coupon is limited to. No rows at all means every vendor
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `coupon_id` | integer | yes |  | primary key; → [coupons](#coupons).id |
+| `vendor_id` | uuid | yes |  | primary key; → [vendors](#vendors).id |
+
 ### featured_plans
 
 Paid featured-listing plans (days and price) that vendors can buy.
@@ -1199,6 +1346,40 @@ Each featured purchase or free grant, with its Razorpay payment and the period i
 - Unique: `UNIQUE (razorpay_payment_id)`
 - Index: `CREATE INDEX ON featured_purchases USING btree (status, paid_at)`
 - Index: `CREATE INDEX ON featured_purchases USING btree (vendor_id, created_at DESC)`
+- Index: `CREATE INDEX ON featured_purchases USING btree (vendor_id, paid_at) WHERE (status = 'paid'::text)`
+
+</details>
+
+### vendor_expenses
+
+Money a vendor spent running their business, entered by them. The only part of their P&L that is not derivable from bookings, payouts, commission and damage
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `vendor_id` | uuid | yes |  | → [vendors](#vendors).id |
+| `category` | text | yes |  |  |
+| `amount_paise` | integer | yes |  |  |
+| `spent_on` | date | yes |  | The day the money left, not the day the row was created; the P&L is keyed on this |
+| `payee` | text |  |  |  |
+| `note` | text |  |  |  |
+| `payment_method` | text | yes | `'cash'::text` |  |
+| `booking_id` | uuid |  |  | → [bookings](#bookings).id; Optional job costing. Null for a cost that belongs to no single booking, like rent |
+| `receipt_photo_id` | text |  |  | Cloudinary public_id inside this vendor's own folder; private to them |
+| `created_by` | uuid | yes |  | → [users](#users).id |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((amount_paise > 0) AND (amount_paise <= 100000000)))`
+- Check: `CHECK (((note IS NULL) OR (length(note) <= 300)))`
+- Check: `CHECK (((payee IS NULL) OR ((length(btrim(payee)) >= 1) AND (length(btrim(payee)) <= 120))))`
+- Check: `CHECK (((receipt_photo_id IS NULL) OR (length(receipt_photo_id) <= 255)))`
+- Check: `CHECK ((category = ANY (ARRAY['staff'::text, 'delivery'::text, 'transport'::text, 'fuel'::text, 'rent'::text, 'utilities'::text, 'purchase'::text, 'repair'::text, 'maintenance'::text, 'marketing'::text, 'food'::text, 'packaging'::text, 'tax'::text, 'other'::text])))`
+- Check: `CHECK ((payment_method = ANY (ARRAY['cash'::text, 'upi'::text, 'bank'::text, 'card'::text, 'other'::text])))`
+- Index: `CREATE INDEX ON vendor_expenses USING btree (booking_id) WHERE (booking_id IS NOT NULL)`
+- Index: `CREATE INDEX ON vendor_expenses USING btree (vendor_id, spent_on DESC, id)`
 
 </details>
 
@@ -1296,6 +1477,101 @@ Help & support requests from customers or vendors, optionally about a booking.
 
 </details>
 
+### disputes
+
+A case file for an argument about one booking: what it is about, who raised it, who is looking at it, and how it ended. Points at the charge or damage report it concerns rather than copying the money
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `booking_id` | uuid | yes |  | → [bookings](#bookings).id |
+| `kind` | text | yes |  |  |
+| `charge_id` | uuid |  |  | → [booking_charges](#booking_charges).id |
+| `damage_report_id` | uuid |  |  | → [damage_reports](#damage_reports).id |
+| `raised_by_role` | text | yes |  |  |
+| `raised_by` | uuid |  |  |  |
+| `subject` | text | yes |  |  |
+| `details` | text | yes |  |  |
+| `amount_paise` | integer |  |  |  |
+| `status` | text | yes | `'open'::text` |  |
+| `assigned_to` | uuid |  |  | → [admin_users](#admin_users).id |
+| `decision` | text |  |  |  |
+| `decision_note` | text |  |  |  |
+| `resolved_by` | uuid |  |  | → [admin_users](#admin_users).id |
+| `resolved_at` | timestamp with time zone |  |  |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((amount_paise IS NULL) OR ((amount_paise > 0) AND (amount_paise <= 100000000))))`
+- Check: `CHECK (((decision_note IS NULL) OR (length(decision_note) <= 4000)))`
+- Check: `CHECK (((length(btrim(details)) >= 3) AND (length(btrim(details)) <= 4000)))`
+- Check: `CHECK (((length(btrim(subject)) >= 3) AND (length(btrim(subject)) <= 200)))`
+- Check: `CHECK (((resolved_at IS NULL) = (resolved_by IS NULL)))`
+- Check: `CHECK (((status <> 'resolved'::text) OR (decision IS NOT NULL)))`
+- Check: `CHECK (((status = ANY (ARRAY['resolved'::text, 'rejected'::text])) = (resolved_at IS NOT NULL)))`
+- Check: `CHECK ((decision = ANY (ARRAY['customer'::text, 'vendor'::text, 'split'::text, 'no_fault'::text])))`
+- Check: `CHECK ((kind = ANY (ARRAY['charge'::text, 'damage'::text, 'service'::text, 'payment'::text, 'other'::text])))`
+- Check: `CHECK ((raised_by_role = ANY (ARRAY['customer'::text, 'vendor'::text, 'admin'::text])))`
+- Check: `CHECK ((status = ANY (ARRAY['open'::text, 'under_review'::text, 'resolved'::text, 'rejected'::text, 'escalated'::text])))`
+- Index: `CREATE INDEX ON disputes USING btree (assigned_to, created_at DESC) WHERE (assigned_to IS NOT NULL)`
+- Index: `CREATE INDEX ON disputes USING btree (booking_id, created_at DESC)`
+- Index: `CREATE UNIQUE INDEX ON disputes USING btree (charge_id) WHERE ((charge_id IS NOT NULL) AND (status <> ALL (ARRAY['resolved'::text, 'rejected'::text])))`
+- Index: `CREATE UNIQUE INDEX ON disputes USING btree (damage_report_id) WHERE ((damage_report_id IS NOT NULL) AND (status <> ALL (ARRAY['resolved'::text, 'rejected'::text])))`
+- Index: `CREATE INDEX ON disputes USING btree (created_at) WHERE (status = ANY (ARRAY['open'::text, 'under_review'::text, 'escalated'::text]))`
+
+</details>
+
+### dispute_events
+
+Everything that has happened to a dispute, in order. Append-only, enforced by a trigger; `internal` rows are admin working notes and are never shown to either party
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | bigint | yes | `nextval('dispute_events_id_seq'::regclass)` | primary key |
+| `dispute_id` | uuid | yes |  | → [disputes](#disputes).id |
+| `event` | text | yes |  |  |
+| `actor_id` | uuid |  |  |  |
+| `actor_role` | text | yes |  |  |
+| `internal` | boolean | yes | `false` |  |
+| `note` | text |  |  |  |
+| `data` | jsonb | yes | `'{}'::jsonb` |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((note IS NULL) OR (length(note) <= 4000)))`
+- Check: `CHECK ((actor_role = ANY (ARRAY['customer'::text, 'vendor'::text, 'admin'::text, 'system'::text])))`
+- Check: `CHECK ((event = ANY (ARRAY['opened'::text, 'assigned'::text, 'status_changed'::text, 'note'::text, 'evidence_requested'::text, 'evidence_added'::text, 'decided'::text, 'escalated'::text, 'reopened'::text])))`
+- Index: `CREATE INDEX ON dispute_events USING btree (dispute_id, id)`
+
+</details>
+
+### dispute_evidence
+
+Photos and statements attached to a dispute. Append-only: evidence is added, never replaced or removed
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `dispute_id` | uuid | yes |  | → [disputes](#disputes).id |
+| `role` | text | yes |  |  |
+| `photo_id` | text |  |  |  |
+| `note` | text |  |  |  |
+| `uploaded_by` | uuid |  |  |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((note IS NULL) OR (length(note) <= 4000)))`
+- Check: `CHECK (((photo_id IS NOT NULL) OR (note IS NOT NULL)))`
+- Check: `CHECK (((photo_id IS NULL) OR (length(photo_id) <= 255)))`
+- Check: `CHECK ((role = ANY (ARRAY['customer'::text, 'vendor'::text, 'admin'::text])))`
+- Index: `CREATE INDEX ON dispute_evidence USING btree (dispute_id, created_at)`
+
+</details>
+
 ### admin_audit_log
 
 Every admin action (approve, refund, block, export …) with who, when, and the before/after values.
@@ -1310,10 +1586,14 @@ Every admin action (approve, refund, block, export …) with who, when, and the 
 | `before` | jsonb |  |  |  |
 | `after` | jsonb |  |  |  |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
+| `request_id` | text |  | `NULLIF(current_setting('eventseva.request_id'::text, true), ''::text)` |  |
 
 <details><summary>Rules and indexes</summary>
 
+- Index: `CREATE INDEX ON admin_audit_log USING btree (admin_id, id DESC)`
 - Index: `CREATE INDEX ON admin_audit_log USING btree (created_at DESC)`
+- Index: `CREATE INDEX ON admin_audit_log USING btree (request_id) WHERE (request_id IS NOT NULL)`
+- Index: `CREATE INDEX ON admin_audit_log USING btree (target_type, target_id, id DESC)`
 - Index: `CREATE INDEX ON admin_audit_log USING btree (target_type, target_id)`
 
 </details>
@@ -1335,6 +1615,152 @@ Problems the system raises for the team (e.g. the daily SMS budget running out),
 <details><summary>Rules and indexes</summary>
 
 - Index: `CREATE INDEX ON system_alerts USING btree (created_at DESC) WHERE (resolved_at IS NULL)`
+
+</details>
+
+### broadcasts
+
+_No description yet._
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `title_en` | text | yes |  |  |
+| `title_hi` | text | yes |  |  |
+| `body_en` | text | yes |  |  |
+| `body_hi` | text | yes |  |  |
+| `audience` | text | yes |  |  |
+| `city_ids` | integer[] | yes | `'{}'::integer[]` |  |
+| `category_ids` | integer[] | yes | `'{}'::integer[]` |  |
+| `status` | text | yes | `'draft'::text` |  |
+| `scheduled_at` | timestamp with time zone |  |  |  |
+| `recipients` | integer | yes | `0` |  |
+| `sent_at` | timestamp with time zone |  |  |  |
+| `created_by` | uuid | yes |  | → [admin_users](#admin_users).id |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((length(btrim(body_en)) >= 3) AND (length(btrim(body_en)) <= 500)))`
+- Check: `CHECK (((length(btrim(body_hi)) >= 3) AND (length(btrim(body_hi)) <= 500)))`
+- Check: `CHECK (((length(btrim(title_en)) >= 3) AND (length(btrim(title_en)) <= 80)))`
+- Check: `CHECK (((length(btrim(title_hi)) >= 3) AND (length(btrim(title_hi)) <= 80)))`
+- Check: `CHECK (((status <> 'scheduled'::text) OR (scheduled_at IS NOT NULL)))`
+- Check: `CHECK (((status = 'sent'::text) = (sent_at IS NOT NULL)))`
+- Check: `CHECK ((audience = ANY (ARRAY['customers'::text, 'vendors'::text])))`
+- Check: `CHECK ((recipients >= 0))`
+- Check: `CHECK ((status = ANY (ARRAY['draft'::text, 'scheduled'::text, 'sending'::text, 'sent'::text, 'cancelled'::text])))`
+- Index: `CREATE INDEX ON broadcasts USING btree (scheduled_at) WHERE (status = 'scheduled'::text)`
+- Index: `CREATE INDEX ON broadcasts USING btree (status, created_at DESC)`
+
+</details>
+
+### broadcast_recipients
+
+_No description yet._
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `broadcast_id` | uuid | yes |  | primary key; → [broadcasts](#broadcasts).id |
+| `user_id` | uuid | yes |  | primary key; → [users](#users).id |
+| `notification_id` | bigint |  |  | → [notifications](#notifications).id |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+## Risk and investigation
+
+### risk_signals
+
+_No description yet._
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | bigint | yes | `nextval('risk_signals_id_seq'::regclass)` | primary key |
+| `subject_kind` | text | yes |  |  |
+| `subject_id` | uuid | yes |  |  |
+| `rule` | text | yes |  |  |
+| `score` | integer | yes |  |  |
+| `severity` | text | yes |  |  |
+| `window_from` | timestamp with time zone | yes |  |  |
+| `window_to` | timestamp with time zone | yes |  |  |
+| `evidence` | jsonb | yes | `'{}'::jsonb` |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((score > 0) AND (score <= 100)))`
+- Check: `CHECK ((severity = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text])))`
+- Check: `CHECK ((subject_kind = ANY (ARRAY['user'::text, 'vendor'::text])))`
+- Check: `CHECK ((window_to > window_from))`
+- Index: `CREATE UNIQUE INDEX ON risk_signals USING btree (subject_kind, subject_id, rule, window_from)`
+- Index: `CREATE INDEX ON risk_signals USING btree (created_at DESC)`
+- Index: `CREATE INDEX ON risk_signals USING btree (subject_kind, subject_id, id DESC)`
+
+</details>
+
+### risk_cases
+
+_No description yet._
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `subject_kind` | text | yes |  |  |
+| `subject_id` | uuid | yes |  |  |
+| `score` | integer | yes |  |  |
+| `band` | text | yes |  |  |
+| `status` | text | yes | `'open'::text` |  |
+| `assigned_to` | uuid |  |  | → [admin_users](#admin_users).id |
+| `opened_at` | timestamp with time zone | yes | `now()` |  |
+| `closed_at` | timestamp with time zone |  |  |  |
+| `closed_by` | uuid |  |  | → [admin_users](#admin_users).id |
+| `resolution` | text |  |  |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK ((((status = ANY (ARRAY['cleared'::text, 'action_taken'::text])) = (closed_at IS NOT NULL)) AND ((closed_at IS NULL) OR ((resolution IS NOT NULL) AND (length(btrim(resolution)) >= 3)))))`
+- Check: `CHECK ((band = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text])))`
+- Check: `CHECK ((score >= 0))`
+- Check: `CHECK ((status = ANY (ARRAY['open'::text, 'investigating'::text, 'cleared'::text, 'action_taken'::text])))`
+- Check: `CHECK ((subject_kind = ANY (ARRAY['user'::text, 'vendor'::text])))`
+- Index: `CREATE INDEX ON risk_cases USING btree (assigned_to) WHERE (closed_at IS NULL)`
+- Index: `CREATE UNIQUE INDEX ON risk_cases USING btree (subject_kind, subject_id) WHERE (closed_at IS NULL)`
+- Index: `CREATE INDEX ON risk_cases USING btree (status, score DESC, opened_at)`
+
+</details>
+
+### risk_case_signals
+
+_No description yet._
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `case_id` | uuid | yes |  | primary key; → [risk_cases](#risk_cases).id |
+| `signal_id` | bigint | yes |  | primary key; → [risk_signals](#risk_signals).id |
+
+<details><summary>Rules and indexes</summary>
+
+- Index: `CREATE UNIQUE INDEX ON risk_case_signals USING btree (signal_id)`
+
+</details>
+
+### risk_case_events
+
+_No description yet._
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | bigint | yes | `nextval('risk_case_events_id_seq'::regclass)` | primary key |
+| `case_id` | uuid | yes |  | → [risk_cases](#risk_cases).id |
+| `admin_id` | uuid |  |  | → [admin_users](#admin_users).id |
+| `event` | text | yes |  |  |
+| `note` | text |  |  |  |
+| `data` | jsonb | yes | `'{}'::jsonb` |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Index: `CREATE INDEX ON risk_case_events USING btree (case_id, id)`
 
 </details>
 
@@ -1400,6 +1826,7 @@ Cash the vendor took from the customer (advance, balance, deposit) or gave back 
 - Check: `CHECK ((kind = ANY (ARRAY['advance'::text, 'balance'::text, 'deposit'::text, 'deposit_return'::text, 'refund'::text])))`
 - Check: `CHECK ((length(note) <= 300))`
 - Index: `CREATE INDEX ON cash_receipts USING btree (booking_id, created_at)`
+- Index: `CREATE INDEX ON cash_receipts USING btree (created_at DESC)`
 
 </details>
 
@@ -1452,6 +1879,261 @@ EventSeva commission on completed cash bookings, owed by the vendor: taken from 
 
 </details>
 
+### damage_evidence
+
+Photos and statements attached to a damage report. Append-only, enforced by a trigger: evidence is added, never replaced or removed
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `report_id` | uuid | yes |  | → [damage_reports](#damage_reports).id |
+| `role` | text | yes |  |  |
+| `photo_id` | text |  |  |  |
+| `note` | text |  |  |  |
+| `uploaded_by` | uuid | yes |  | → [users](#users).id |
+| `uploaded_role` | text | yes |  |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((note IS NULL) OR (length(note) <= 2000)))`
+- Check: `CHECK (((photo_id IS NOT NULL) OR (note IS NOT NULL)))`
+- Check: `CHECK (((photo_id IS NULL) OR (length(photo_id) <= 255)))`
+- Check: `CHECK ((role = ANY (ARRAY['before'::text, 'after'::text, 'support'::text])))`
+- Check: `CHECK ((uploaded_role = ANY (ARRAY['vendor'::text, 'customer'::text, 'admin'::text])))`
+- Index: `CREATE INDEX ON damage_evidence USING btree (report_id, created_at)`
+
+</details>
+
+### damage_report_events
+
+Everything that has happened to a damage report, in order. Append-only, enforced by a trigger
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | bigint | yes | `nextval('damage_report_events_id_seq'::regclass)` | primary key |
+| `report_id` | uuid | yes |  | → [damage_reports](#damage_reports).id |
+| `event` | text | yes |  |  |
+| `actor_id` | uuid |  |  |  |
+| `actor_role` | text | yes |  |  |
+| `note` | text |  |  |  |
+| `data` | jsonb | yes | `'{}'::jsonb` |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((note IS NULL) OR (length(note) <= 2000)))`
+- Check: `CHECK ((actor_role = ANY (ARRAY['vendor'::text, 'customer'::text, 'admin'::text, 'system'::text])))`
+- Check: `CHECK ((event = ANY (ARRAY['opened'::text, 'comment'::text, 'evidence_added'::text, 'status_changed'::text, 'cost_changed'::text, 'repair_changed'::text, 'responsibility_set'::text, 'escalated'::text, 'resolved'::text, 'withdrawn'::text])))`
+- Index: `CREATE INDEX ON damage_report_events USING btree (report_id, id)`
+
+</details>
+
+### damage_reports
+
+One damage incident or one missing-item investigation on one booking line: what happened, what it costs, whose fault (if anyone's), and how the argument about it ended
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `booking_id` | uuid | yes |  | → [bookings](#bookings).id |
+| `vendor_id` | uuid | yes |  | → [vendors](#vendors).id |
+| `booking_line_id` | uuid | yes |  | → [booking_lines](#booking_lines).id |
+| `inventory_item_id` | uuid |  |  | → [inventory_items](#inventory_items).id |
+| `kind` | text | yes |  |  |
+| `qty` | integer | yes |  |  |
+| `category` | text | yes |  |  |
+| `description` | text | yes |  |  |
+| `condition_before` | text |  |  |  |
+| `condition_after` | text |  |  |  |
+| `estimated_cost_paise` | integer | yes | `0` |  |
+| `actual_cost_paise` | integer |  |  |  |
+| `expected_qty` | integer |  |  |  |
+| `returned_qty` | integer |  |  |  |
+| `responsible_party` | text | yes | `'undetermined'::text` | Starts undetermined and is only ever moved by a person. Liability is never assigned to the customer automatically |
+| `resolution` | text |  |  |  |
+| `repair_status` | text | yes | `'not_required'::text` |  |
+| `repaired_at` | timestamp with time zone |  |  |  |
+| `status` | text | yes | `'open'::text` |  |
+| `charge_id` | uuid |  |  | → [booking_charges](#booking_charges).id; The booking_charges row this report produced, if any. A report with no charge is a vendor absorbing the cost, and is still on the item's record |
+| `created_by` | uuid | yes |  | → [users](#users).id |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `resolved_at` | timestamp with time zone |  |  |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((actual_cost_paise IS NULL) OR ((actual_cost_paise >= 0) AND (actual_cost_paise <= 100000000))))`
+- Check: `CHECK (((estimated_cost_paise >= 0) AND (estimated_cost_paise <= 100000000)))`
+- Check: `CHECK (((expected_qty IS NULL) OR (expected_qty >= 0)))`
+- Check: `CHECK (((kind = 'missing'::text) = ((expected_qty IS NOT NULL) AND (returned_qty IS NOT NULL))))`
+- Check: `CHECK (((length(btrim(description)) >= 3) AND (length(btrim(description)) <= 2000)))`
+- Check: `CHECK (((qty >= 1) AND (qty <= 100000)))`
+- Check: `CHECK (((repair_status = 'not_required'::text) OR (kind = 'damage'::text)))`
+- Check: `CHECK (((repair_status = 'repaired'::text) = (repaired_at IS NOT NULL)))`
+- Check: `CHECK (((resolution IS NULL) OR (length(resolution) <= 2000)))`
+- Check: `CHECK (((returned_qty IS NULL) OR (returned_qty >= 0)))`
+- Check: `CHECK (((status = 'resolved'::text) = (resolved_at IS NOT NULL)))`
+- Check: `CHECK ((category = ANY (ARRAY['broken'::text, 'torn'::text, 'stained'::text, 'burnt'::text, 'scratched'::text, 'part_missing'::text, 'water_damage'::text, 'soiled'::text, 'lost'::text, 'not_returned'::text, 'other'::text])))`
+- Check: `CHECK ((condition_after = ANY (ARRAY['new'::text, 'good'::text, 'used'::text, 'needs_repair'::text])))`
+- Check: `CHECK ((condition_before = ANY (ARRAY['new'::text, 'good'::text, 'used'::text, 'needs_repair'::text])))`
+- Check: `CHECK ((kind = ANY (ARRAY['damage'::text, 'missing'::text])))`
+- Check: `CHECK ((repair_status = ANY (ARRAY['not_required'::text, 'requested'::text, 'in_progress'::text, 'repaired'::text, 'written_off'::text])))`
+- Check: `CHECK ((responsible_party = ANY (ARRAY['undetermined'::text, 'customer'::text, 'vendor'::text, 'driver'::text, 'shared'::text, 'no_fault'::text])))`
+- Check: `CHECK ((status = ANY (ARRAY['open'::text, 'under_review'::text, 'agreed'::text, 'disputed'::text, 'escalated'::text, 'resolved'::text, 'withdrawn'::text])))`
+- Index: `CREATE INDEX ON damage_reports USING btree (booking_id, created_at DESC)`
+- Index: `CREATE INDEX ON damage_reports USING btree (created_at) WHERE (status = 'escalated'::text)`
+- Index: `CREATE INDEX ON damage_reports USING btree (inventory_item_id, created_at DESC) WHERE (inventory_item_id IS NOT NULL)`
+- Index: `CREATE INDEX ON damage_reports USING btree (booking_line_id)`
+- Index: `CREATE INDEX ON damage_reports USING btree (vendor_id, created_at DESC) WHERE (status <> ALL (ARRAY['resolved'::text, 'withdrawn'::text]))`
+- Index: `CREATE INDEX ON damage_reports USING btree (vendor_id, repair_status) WHERE (repair_status = ANY (ARRAY['requested'::text, 'in_progress'::text]))`
+- Index: `CREATE INDEX ON damage_reports USING btree (vendor_id, repaired_at) WHERE (repair_status = 'repaired'::text)`
+
+</details>
+
+### delivery_runs
+
+One trip out to a venue or one trip back: the window, the address as given to the driver, who is driving, and how far the trip has got (scheduled → assigned → dispatched → out_for_delivery → delivered, or failed)
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `booking_id` | uuid | yes |  | → [bookings](#bookings).id |
+| `vendor_id` | uuid | yes |  | → [vendors](#vendors).id; The booking's vendor, copied so a vendor's schedule does not join every booking they have |
+| `kind` | text | yes |  |  |
+| `status` | text | yes | `'scheduled'::text` |  |
+| `window_from` | timestamp with time zone | yes |  |  |
+| `window_to` | timestamp with time zone | yes |  |  |
+| `address` | text | yes |  | Copied from the event when the run is planned; editing the event afterwards must not move the lorry |
+| `landmark` | text |  |  |  |
+| `lat` | numeric(9,6) |  |  |  |
+| `lng` | numeric(9,6) |  |  |  |
+| `contact_name` | text |  |  |  |
+| `contact_phone` | text |  |  | Who the driver rings at the gate. Shown to the assigned driver only, and only while the run is live |
+| `instructions` | text |  |  |  |
+| `driver_id` | uuid |  |  | → [resources](#resources).id |
+| `vehicle_id` | uuid |  |  | → [resources](#resources).id |
+| `staff_ids` | uuid[] | yes | `'{}'::uuid[]` | Helpers riding along, as resources(kind = 'staff'); the driver is driver_id |
+| `assigned_at` | timestamp with time zone |  |  |  |
+| `dispatched_at` | timestamp with time zone |  |  |  |
+| `started_at` | timestamp with time zone |  |  |  |
+| `completed_at` | timestamp with time zone |  |  |  |
+| `failure_reason` | text |  |  |  |
+| `attempt` | integer | yes | `1` | Which try this is. A failed run is never edited back to life — a retry is a new row with attempt + 1 |
+| `created_by` | uuid |  |  | → [users](#users).id |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((attempt >= 1) AND (attempt <= 20)))`
+- Check: `CHECK (((contact_name IS NULL) OR (length(contact_name) <= 80)))`
+- Check: `CHECK (((contact_phone IS NULL) OR (contact_phone ~ '^[6-9][0-9]{9}$'::text)))`
+- Check: `CHECK (((failure_reason IS NULL) OR ((length(failure_reason) >= 3) AND (length(failure_reason) <= 500))))`
+- Check: `CHECK (((instructions IS NULL) OR (length(instructions) <= 1000)))`
+- Check: `CHECK (((landmark IS NULL) OR (length(landmark) <= 120)))`
+- Check: `CHECK (((lat IS NULL) = (lng IS NULL)))`
+- Check: `CHECK (((length(btrim(address)) >= 5) AND (length(btrim(address)) <= 300)))`
+- Check: `CHECK (((status = 'delivered'::text) = (completed_at IS NOT NULL)))`
+- Check: `CHECK (((status = 'failed'::text) = (failure_reason IS NOT NULL)))`
+- Check: `CHECK (((status = ANY (ARRAY['scheduled'::text, 'cancelled'::text, 'failed'::text])) OR (driver_id IS NOT NULL)))`
+- Check: `CHECK ((kind = ANY (ARRAY['delivery'::text, 'pickup'::text])))`
+- Check: `CHECK ((status = ANY (ARRAY['scheduled'::text, 'assigned'::text, 'dispatched'::text, 'out_for_delivery'::text, 'delivered'::text, 'failed'::text, 'cancelled'::text])))`
+- Check: `CHECK ((window_to > window_from))`
+- Index: `CREATE INDEX ON delivery_runs USING btree (booking_id, created_at DESC)`
+- Index: `CREATE INDEX ON delivery_runs USING btree (driver_id, window_from) WHERE ((driver_id IS NOT NULL) AND (status <> ALL (ARRAY['delivered'::text, 'failed'::text, 'cancelled'::text])))`
+- Index: `CREATE UNIQUE INDEX ON delivery_runs USING btree (booking_id, kind) WHERE (status <> ALL (ARRAY['failed'::text, 'cancelled'::text]))`
+- Index: `CREATE INDEX ON delivery_runs USING btree (vendor_id, completed_at) WHERE (status = 'delivered'::text)`
+- Index: `CREATE INDEX ON delivery_runs USING btree (vendor_id, window_from) WHERE (status <> ALL (ARRAY['delivered'::text, 'failed'::text, 'cancelled'::text]))`
+- Index: `CREATE INDEX ON delivery_runs USING btree (vendor_id, window_from DESC)`
+
+</details>
+
+### event_budget_categories
+
+Budget headings a customer splits an event under (tent, catering, …). Per event, not global.
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `event_id` | uuid | yes |  | → [events](#events).id |
+| `name` | text | yes |  |  |
+| `limit_paise` | bigint |  |  | What the customer means to cap this heading at. NULL means no cap set yet. |
+| `sort_order` | integer | yes | `0` |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 60)))`
+- Check: `CHECK (((limit_paise IS NULL) OR (limit_paise >= 0)))`
+- Unique: `UNIQUE (event_id, name)`
+
+</details>
+
+### event_expenses
+
+Planned and real spending against an event. A row with booking_id mirrors a real booking and is maintained by the server.
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `event_id` | uuid | yes |  | → [events](#events).id |
+| `category_id` | uuid |  |  | → [event_budget_categories](#event_budget_categories).id |
+| `title` | text | yes |  |  |
+| `estimated_paise` | bigint | yes | `0` | The guess made while planning. |
+| `actual_paise` | bigint | yes | `0` | What it actually came to. |
+| `paid_paise` | bigint | yes | `0` | How much of it has been handed over so far. |
+| `spent_on` | date |  |  |  |
+| `vendor_id` | uuid |  |  | → [vendors](#vendors).id |
+| `booking_id` | uuid |  |  | → [bookings](#bookings).id |
+| `note` | text |  |  |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 120)))`
+- Check: `CHECK (((note IS NULL) OR (length(note) <= 500)))`
+- Check: `CHECK ((actual_paise >= 0))`
+- Check: `CHECK ((estimated_paise >= 0))`
+- Check: `CHECK ((paid_paise <= GREATEST(actual_paise, estimated_paise)))`
+- Check: `CHECK ((paid_paise >= 0))`
+- Index: `CREATE INDEX ON event_expenses USING btree (category_id) WHERE (category_id IS NOT NULL)`
+- Index: `CREATE INDEX ON event_expenses USING btree (event_id, created_at DESC)`
+- Index: `CREATE UNIQUE INDEX ON event_expenses USING btree (booking_id) WHERE (booking_id IS NOT NULL)`
+
+</details>
+
+### event_tasks
+
+Checklist for an event: book the tent, confirm the guest list. Owned through its event.
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `event_id` | uuid | yes |  | → [events](#events).id |
+| `title` | text | yes |  |  |
+| `category` | text |  |  |  |
+| `due_on` | date |  |  |  |
+| `priority` | text | yes | `'normal'::text` |  |
+| `done_at` | timestamp with time zone |  |  | When it was ticked off. NULL means still pending. |
+| `note` | text |  |  |  |
+| `sort_order` | integer | yes | `0` |  |
+| `reminded_at` | timestamp with time zone |  |  | When a reminder was last sent, so the sweep does not send the same one twice. |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((category IS NULL) OR (length(category) <= 40)))`
+- Check: `CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 120)))`
+- Check: `CHECK (((note IS NULL) OR (length(note) <= 500)))`
+- Check: `CHECK ((priority = ANY (ARRAY['low'::text, 'normal'::text, 'high'::text])))`
+- Index: `CREATE INDEX ON event_tasks USING btree (event_id, due_on, sort_order)`
+- Index: `CREATE INDEX ON event_tasks USING btree (due_on) WHERE (done_at IS NULL)`
+
+</details>
+
 ### handover_codes
 
 One-time codes the customer reads out at a handover, delivery or return; a new one replaces the unused one
@@ -1472,6 +2154,81 @@ One-time codes the customer reads out at a handover, delivery or return; a new o
 - Check: `CHECK ((attempts >= 0))`
 - Check: `CHECK ((phase = ANY (ARRAY['handover'::text, 'delivery'::text, 'return'::text])))`
 - Index: `CREATE UNIQUE INDEX ON handover_codes USING btree (booking_id, phase) WHERE (used_at IS NULL)`
+
+</details>
+
+### inspiration_categories
+
+Headings for the inspiration gallery (mandap, stage, lighting …). Both languages, because the apps are bilingual.
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `key` | text | yes |  |  |
+| `name_en` | text | yes |  |  |
+| `name_hi` | text | yes |  |  |
+| `sort_order` | integer | yes | `0` |  |
+| `is_active` | boolean | yes | `true` |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((length(btrim(name_en)) >= 1) AND (length(btrim(name_en)) <= 60)))`
+- Check: `CHECK (((length(btrim(name_hi)) >= 1) AND (length(btrim(name_hi)) <= 60)))`
+- Check: `CHECK ((key ~ '^[a-z][a-z0-9_]{1,30}$'::text))`
+- Unique: `UNIQUE (key)`
+
+</details>
+
+### inspiration_items
+
+Gallery pictures with their heading and tags. Written by admins; customers only ever read published rows.
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `category_id` | uuid | yes |  | → [inspiration_categories](#inspiration_categories).id |
+| `title` | text | yes |  |  |
+| `description` | text |  |  |  |
+| `public_id` | text | yes |  |  |
+| `width` | integer | yes |  |  |
+| `height` | integer | yes |  |  |
+| `blurhash` | text |  |  |  |
+| `tags` | text[] | yes | `'{}'::text[]` |  |
+| `is_published` | boolean | yes | `false` | Drafts are invisible to customers. Only an admin route can set this. |
+| `created_by` | uuid |  |  | → [admin_users](#admin_users).id |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((blurhash IS NULL) OR (length(blurhash) <= 100)))`
+- Check: `CHECK (((description IS NULL) OR (length(description) <= 1000)))`
+- Check: `CHECK (((height >= 1) AND (height <= 20000)))`
+- Check: `CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 120)))`
+- Check: `CHECK (((length(public_id) >= 1) AND (length(public_id) <= 255)))`
+- Check: `CHECK (((width >= 1) AND (width <= 20000)))`
+- Index: `CREATE INDEX ON inspiration_items USING btree (category_id, created_at DESC) WHERE is_published`
+- Index: `CREATE INDEX ON inspiration_items USING gin (to_tsvector('simple'::regconfig, ((title || ' '::text) || COALESCE(description, ''::text))))`
+- Index: `CREATE INDEX ON inspiration_items USING gin (tags)`
+
+</details>
+
+### inspiration_saves
+
+Pictures a customer kept, with their own note. Owned by the customer; the primary key makes a duplicate save impossible.
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `customer_id` | uuid | yes |  | primary key; → [users](#users).id |
+| `item_id` | uuid | yes |  | primary key; → [inspiration_items](#inspiration_items).id |
+| `note` | text |  |  |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((note IS NULL) OR (length(note) <= 500)))`
+- Index: `CREATE INDEX ON inspiration_saves USING btree (customer_id, created_at DESC)`
 
 </details>
 
@@ -1614,6 +2371,28 @@ Every change a vendor made to a service's price, rules, questions, plans or even
 <details><summary>Rules and indexes</summary>
 
 - Unique: `UNIQUE (service_id, version)`
+
+</details>
+
+### vendor_expense_events
+
+Every write to a vendor's expense book, in order. Append-only, enforced by a trigger; survives the deletion of the expense itself
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | bigint | yes | `nextval('vendor_expense_events_id_seq'::regclass)` | primary key |
+| `expense_id` | uuid | yes |  |  |
+| `vendor_id` | uuid | yes |  | → [vendors](#vendors).id |
+| `event` | text | yes |  |  |
+| `actor_id` | uuid |  |  |  |
+| `data` | jsonb | yes | `'{}'::jsonb` |  |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK ((event = ANY (ARRAY['recorded'::text, 'changed'::text, 'removed'::text])))`
+- Index: `CREATE INDEX ON vendor_expense_events USING btree (expense_id, id)`
+- Index: `CREATE INDEX ON vendor_expense_events USING btree (vendor_id, id DESC)`
 
 </details>
 

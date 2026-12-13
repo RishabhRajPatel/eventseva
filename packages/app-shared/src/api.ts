@@ -51,6 +51,12 @@ export interface RequestOptions {
   /** false for public routes (no token sent). */
   auth?: boolean;
   headers?: Record<string, string>;
+  /**
+   * How to read a successful reply. `json` for every API route; `text` for the handful that return
+   * a file — a CSV export is a CSV, and running it through `res.json()` would quietly hand the
+   * caller `null`. An error reply is still read as JSON either way, so error handling is unchanged.
+   */
+  as?: 'json' | 'text';
 }
 
 export function createApiClient(opts: ApiClientOptions) {
@@ -87,8 +93,9 @@ export function createApiClient(opts: ApiClientOptions) {
     }
   }
 
-  async function parse<T>(res: Response): Promise<T> {
+  async function parse<T>(res: Response, as: 'json' | 'text' = 'json'): Promise<T> {
     if (res.status === 204) return undefined as T;
+    if (res.ok && as === 'text') return (await res.text()) as T;
     const json = (await res.json().catch(() => null)) as unknown;
     if (res.ok) return json as T;
     const err = (json as ApiErrorBody | null)?.error;
@@ -149,12 +156,14 @@ export function createApiClient(opts: ApiClientOptions) {
       if (!answer) break;
       res = await send(method, path, { ...o, headers: { ...o.headers, 'X-Admin-2FA': answer } }, (await opts.tokens.get())?.accessToken);
     }
-    return parse<T>(res);
+    return parse<T>(res, o.as);
   }
 
   return {
     request,
     get: <T>(path: string, query?: Query, o: Omit<RequestOptions, 'query'> = {}) => request<T>('GET', path, { ...o, query }),
+    /** A route that answers with a file rather than JSON (the finance export). */
+    getText: (path: string, query?: Query) => request<string>('GET', path, { query, as: 'text' }),
     post: <T>(path: string, body?: unknown, o: Omit<RequestOptions, 'body'> = {}) => request<T>('POST', path, { ...o, body: body ?? {} }),
     patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, { body }),
     put: <T>(path: string, body?: unknown) => request<T>('PUT', path, { body }),

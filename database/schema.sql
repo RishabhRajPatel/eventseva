@@ -189,6 +189,31 @@ CREATE TYPE public.vendor_status AS ENUM (
 );
 
 --
+-- Name: admin_audit_append_only(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.admin_audit_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'admin_audit_log is append-only (attempted %).', TG_OP
+    USING ERRCODE = 'restrict_violation';
+END $$;
+
+--
+-- Name: admin_ops_append_only(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.admin_ops_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'append-only: % on % is not allowed; add a new row instead', TG_OP, TG_TABLE_NAME
+    USING ERRCODE = 'restrict_violation';
+END;
+$$;
+
+--
 -- Name: booking_actor_kind(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -278,6 +303,71 @@ CREATE FUNCTION public.booking_state_of(s public.booking_status, f text, dispute
 $$;
 
 --
+-- Name: categories_one_level(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.categories_one_level() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  -- A child may not have a parent that is itself a child.
+  IF NEW.parent_id IS NOT NULL
+     AND (SELECT parent_id FROM categories WHERE id = NEW.parent_id) IS NOT NULL THEN
+    RAISE EXCEPTION 'A subcategory cannot have subcategories of its own.'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  -- A category that already has children may not become a child.
+  IF NEW.parent_id IS NOT NULL AND EXISTS (SELECT 1 FROM categories WHERE parent_id = NEW.id) THEN
+    RAISE EXCEPTION 'This category has subcategories, so it cannot become one.'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+
+--
+-- Name: damage_append_only(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.damage_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'append-only: % on % is not allowed; add a new row instead', TG_OP, TG_TABLE_NAME
+    USING ERRCODE = 'restrict_violation';
+END;
+$$;
+
+--
+-- Name: vendor_expenses_booking_owner(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.vendor_expenses_booking_owner() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.booking_id IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.id = NEW.booking_id AND b.vendor_id = NEW.vendor_id) THEN
+    RAISE EXCEPTION 'expense % cannot be attached to booking %, which is not this vendor''s', NEW.id, NEW.booking_id
+      USING ERRCODE = 'foreign_key_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+--
+-- Name: vendor_finance_append_only(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.vendor_finance_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'append-only: % on % is not allowed; add a new row instead', TG_OP, TG_TABLE_NAME
+    USING ERRCODE = 'restrict_violation';
+END;
+$$;
+
+--
 -- Name: admin_audit_log; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -289,7 +379,8 @@ CREATE TABLE public.admin_audit_log (
     target_id text NOT NULL,
     before jsonb,
     after jsonb,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    request_id text DEFAULT NULLIF(current_setting('eventseva.request_id'::text, true), ''::text)
 );
 
 --
@@ -523,7 +614,7 @@ CREATE TABLE public.booking_inspections (
     confirmed_by text,
     CONSTRAINT booking_inspections_confirmed_by_check CHECK ((confirmed_by = 'code'::text)),
     CONSTRAINT booking_inspections_customer_ack_check CHECK ((customer_ack = ANY (ARRAY['agreed'::text, 'disputed'::text]))),
-    CONSTRAINT booking_inspections_phase_check CHECK ((phase = ANY (ARRAY['handover'::text, 'return'::text, 'dispatch'::text, 'delivery'::text])))
+    CONSTRAINT booking_inspections_phase_check CHECK ((phase = ANY (ARRAY['handover'::text, 'return'::text, 'dispatch'::text, 'delivery'::text, 'pickup'::text])))
 );
 
 --
@@ -560,10 +651,14 @@ CREATE TABLE public.booking_lines (
     delivered_qty integer DEFAULT 0 NOT NULL,
     note text,
     verified_at timestamp with time zone,
+    dispatch_condition text,
+    dispatch_note text,
     CONSTRAINT booking_lines_check CHECK ((((returned_qty + damaged_qty) + missing_qty) <= dispatched_qty)),
     CONSTRAINT booking_lines_damage_paise_check CHECK ((damage_paise >= 0)),
     CONSTRAINT booking_lines_damaged_qty_check CHECK ((damaged_qty >= 0)),
     CONSTRAINT booking_lines_delivered_qty_check CHECK ((delivered_qty >= 0)),
+    CONSTRAINT booking_lines_dispatch_condition_check CHECK ((dispatch_condition = ANY (ARRAY['new'::text, 'good'::text, 'used'::text, 'needs_repair'::text]))),
+    CONSTRAINT booking_lines_dispatch_note_check CHECK (((dispatch_note IS NULL) OR (length(dispatch_note) <= 500))),
     CONSTRAINT booking_lines_dispatched_qty_check CHECK ((dispatched_qty >= 0)),
     CONSTRAINT booking_lines_flow_check CHECK (((loaded_qty <= qty) AND (dispatched_qty <= loaded_qty) AND (delivered_qty <= dispatched_qty))),
     CONSTRAINT booking_lines_loaded_qty_check CHECK ((loaded_qty >= 0)),
@@ -585,6 +680,18 @@ COMMENT ON TABLE public.booking_lines IS 'Items a rental booking takes from stoc
 --
 
 COMMENT ON COLUMN public.booking_lines.item_snapshot IS 'Item name, unit, quality, condition and charges as booked; later listing edits never change it';
+
+--
+-- Name: COLUMN booking_lines.dispatch_condition; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.booking_lines.dispatch_condition IS 'The condition these units were in when they left the yard; the "before" a damage report is argued against';
+
+--
+-- Name: COLUMN booking_lines.dispatch_note; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.booking_lines.dispatch_note IS 'Defects the item already had at dispatch, written down so they are not charged for later';
 
 --
 -- Name: booking_state_history; Type: TABLE; Schema: public; Owner: -
@@ -694,6 +801,7 @@ CREATE TABLE public.bookings (
     state public.booking_state NOT NULL,
     pay_mode text DEFAULT 'online'::text NOT NULL,
     overdue_reminded_at timestamp with time zone,
+    commission_rule_id uuid,
     CONSTRAINT bookings_check CHECK (((service_id IS NOT NULL) OR (package_id IS NOT NULL))),
     CONSTRAINT bookings_deposit_paise_check CHECK ((deposit_paise >= 0)),
     CONSTRAINT bookings_discount_paise_check CHECK ((discount_paise >= 0)),
@@ -798,6 +906,54 @@ COMMENT ON COLUMN public.bookings.pay_mode IS 'online: advance, balance and depo
 COMMENT ON COLUMN public.bookings.overdue_reminded_at IS 'Last time both sides were reminded that the return is late; null until the first reminder';
 
 --
+-- Name: COLUMN bookings.commission_rule_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.bookings.commission_rule_id IS 'The commission_rules row this booking''s commission_paise was computed from. Written once, at creation; null for bookings made before Phase G';
+
+--
+-- Name: broadcast_recipients; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.broadcast_recipients (
+    broadcast_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    notification_id bigint,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: broadcasts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.broadcasts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    title_en text NOT NULL,
+    title_hi text NOT NULL,
+    body_en text NOT NULL,
+    body_hi text NOT NULL,
+    audience text NOT NULL,
+    city_ids integer[] DEFAULT '{}'::integer[] NOT NULL,
+    category_ids integer[] DEFAULT '{}'::integer[] NOT NULL,
+    status text DEFAULT 'draft'::text NOT NULL,
+    scheduled_at timestamp with time zone,
+    recipients integer DEFAULT 0 NOT NULL,
+    sent_at timestamp with time zone,
+    created_by uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT broadcasts_audience_check CHECK ((audience = ANY (ARRAY['customers'::text, 'vendors'::text]))),
+    CONSTRAINT broadcasts_body_en_check CHECK (((length(btrim(body_en)) >= 3) AND (length(btrim(body_en)) <= 500))),
+    CONSTRAINT broadcasts_body_hi_check CHECK (((length(btrim(body_hi)) >= 3) AND (length(btrim(body_hi)) <= 500))),
+    CONSTRAINT broadcasts_recipients_check CHECK ((recipients >= 0)),
+    CONSTRAINT broadcasts_scheduled_has_time CHECK (((status <> 'scheduled'::text) OR (scheduled_at IS NOT NULL))),
+    CONSTRAINT broadcasts_sent_has_time CHECK (((status = 'sent'::text) = (sent_at IS NOT NULL))),
+    CONSTRAINT broadcasts_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'scheduled'::text, 'sending'::text, 'sent'::text, 'cancelled'::text]))),
+    CONSTRAINT broadcasts_title_en_check CHECK (((length(btrim(title_en)) >= 3) AND (length(btrim(title_en)) <= 80))),
+    CONSTRAINT broadcasts_title_hi_check CHECK (((length(btrim(title_hi)) >= 3) AND (length(btrim(title_hi)) <= 80)))
+);
+
+--
 -- Name: capacity_holds; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -813,6 +969,7 @@ CREATE TABLE public.capacity_holds (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     until_returned boolean DEFAULT false NOT NULL,
     note text,
+    released_at timestamp with time zone,
     CONSTRAINT capacity_holds_note_check CHECK ((length(note) <= 200)),
     CONSTRAINT capacity_holds_owner_check CHECK (((booking_id IS NOT NULL) OR (note IS NOT NULL))),
     CONSTRAINT capacity_holds_qty_check CHECK ((qty > 0)),
@@ -836,6 +993,12 @@ COMMENT ON COLUMN public.capacity_holds.until_returned IS 'Stock dispatched and 
 --
 
 COMMENT ON COLUMN public.capacity_holds.note IS 'A vendor''s own block (no booking): why the stock is unavailable';
+
+--
+-- Name: COLUMN capacity_holds.released_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.capacity_holds.released_at IS 'When this hold stopped blocking the pool. Backfilled to created_at for holds released before 2026-11-20, so an old row does not claim to be live';
 
 --
 -- Name: cash_receipts; Type: TABLE; Schema: public; Owner: -
@@ -876,8 +1039,12 @@ CREATE TABLE public.categories (
     booking_type text DEFAULT 'slot'::text NOT NULL,
     group_key text DEFAULT 'other'::text NOT NULL,
     template jsonb DEFAULT '{}'::jsonb NOT NULL,
+    parent_id integer,
+    image_url text,
     CONSTRAINT categories_booking_type_check CHECK ((booking_type = ANY (ARRAY['slot'::text, 'time_window'::text, 'rental'::text, 'per_person'::text, 'staffing'::text, 'appointment'::text, 'transport'::text, 'quote'::text]))),
-    CONSTRAINT categories_group_key_check CHECK ((group_key = ANY (ARRAY['wedding'::text, 'entertainment'::text, 'catering'::text, 'transport'::text, 'wedding_services'::text, 'other'::text])))
+    CONSTRAINT categories_group_key_check CHECK ((group_key = ANY (ARRAY['wedding'::text, 'entertainment'::text, 'catering'::text, 'transport'::text, 'wedding_services'::text, 'other'::text]))),
+    CONSTRAINT categories_image_url_check CHECK (((image_url IS NULL) OR (image_url ~ '^https://'::text))),
+    CONSTRAINT categories_not_self CHECK (((parent_id IS NULL) OR (parent_id <> id)))
 );
 
 --
@@ -971,6 +1138,16 @@ CREATE SEQUENCE public.cities_id_seq
 ALTER SEQUENCE public.cities_id_seq OWNED BY public.cities.id;
 
 --
+-- Name: city_categories; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.city_categories (
+    city_id integer NOT NULL,
+    category_id integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
 -- Name: commission_dues; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1005,6 +1182,51 @@ COMMENT ON TABLE public.commission_dues IS 'EventSeva commission on completed ca
 --
 
 COMMENT ON COLUMN public.commission_dues.reference IS 'How it was settled: a payout id, a UPI/bank reference from finance, or the reason it was waived';
+
+--
+-- Name: commission_rules; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.commission_rules (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    scope text NOT NULL,
+    category_id integer,
+    vendor_id uuid,
+    kind text NOT NULL,
+    percent numeric(5,2),
+    fixed_paise integer,
+    effective_from timestamp with time zone NOT NULL,
+    effective_to timestamp with time zone,
+    note text,
+    created_by uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    scope_key text GENERATED ALWAYS AS (
+CASE scope
+    WHEN 'platform'::text THEN 'platform'::text
+    WHEN 'category'::text THEN ('category:'::text || category_id)
+    ELSE ('vendor:'::text || vendor_id)
+END) STORED,
+    CONSTRAINT commission_rules_fixed_paise_check CHECK (((fixed_paise >= 0) AND (fixed_paise <= 100000000))),
+    CONSTRAINT commission_rules_kind_check CHECK ((kind = ANY (ARRAY['percent'::text, 'fixed'::text]))),
+    CONSTRAINT commission_rules_kind_value CHECK ((((kind = 'percent'::text) AND (percent IS NOT NULL) AND (fixed_paise IS NULL)) OR ((kind = 'fixed'::text) AND (fixed_paise IS NOT NULL) AND (percent IS NULL)))),
+    CONSTRAINT commission_rules_note_check CHECK (((note IS NULL) OR (length(note) <= 300))),
+    CONSTRAINT commission_rules_percent_check CHECK (((percent >= (0)::numeric) AND (percent <= (100)::numeric))),
+    CONSTRAINT commission_rules_period CHECK (((effective_to IS NULL) OR (effective_to > effective_from))),
+    CONSTRAINT commission_rules_scope_check CHECK ((scope = ANY (ARRAY['platform'::text, 'category'::text, 'vendor'::text]))),
+    CONSTRAINT commission_rules_scope_target CHECK ((((scope = 'platform'::text) AND (category_id IS NULL) AND (vendor_id IS NULL)) OR ((scope = 'category'::text) AND (category_id IS NOT NULL) AND (vendor_id IS NULL)) OR ((scope = 'vendor'::text) AND (vendor_id IS NOT NULL) AND (category_id IS NULL))))
+);
+
+--
+-- Name: TABLE commission_rules; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.commission_rules IS 'What EventSeva charges, by platform, category or vendor, over a period. Most specific wins; two rules for one target can never overlap in time';
+
+--
+-- Name: COLUMN commission_rules.effective_to; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.commission_rules.effective_to IS 'Null means until further notice. A rule is never edited in place — it is closed and a new one starts';
 
 --
 -- Name: complaints; Type: TABLE; Schema: public; Owner: -
@@ -1046,6 +1268,21 @@ CREATE TABLE public.conversations (
 COMMENT ON TABLE public.conversations IS 'One chat thread per customer and vendor.';
 
 --
+-- Name: coupon_cities; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.coupon_cities (
+    coupon_id integer NOT NULL,
+    city_id integer NOT NULL
+);
+
+--
+-- Name: TABLE coupon_cities; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.coupon_cities IS 'Cities a coupon is limited to. No rows at all means every city — an empty restriction list restricts nothing';
+
+--
 -- Name: coupon_redemptions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1084,6 +1321,21 @@ CREATE SEQUENCE public.coupon_redemptions_id_seq
 --
 
 ALTER SEQUENCE public.coupon_redemptions_id_seq OWNED BY public.coupon_redemptions.id;
+
+--
+-- Name: coupon_vendors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.coupon_vendors (
+    coupon_id integer NOT NULL,
+    vendor_id uuid NOT NULL
+);
+
+--
+-- Name: TABLE coupon_vendors; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.coupon_vendors IS 'Vendors a coupon is limited to. No rows at all means every vendor';
 
 --
 -- Name: coupons; Type: TABLE; Schema: public; Owner: -
@@ -1175,6 +1427,224 @@ COMMENT ON TABLE public.customer_licences IS 'Driving licence for self-drive car
 COMMENT ON COLUMN public.customer_licences.storage_format IS 'File type of the private licence photo in storage_key (for the expiring view link)';
 
 --
+-- Name: damage_evidence; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.damage_evidence (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    report_id uuid NOT NULL,
+    role text NOT NULL,
+    photo_id text,
+    note text,
+    uploaded_by uuid NOT NULL,
+    uploaded_role text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT damage_evidence_content_check CHECK (((photo_id IS NOT NULL) OR (note IS NOT NULL))),
+    CONSTRAINT damage_evidence_note_check CHECK (((note IS NULL) OR (length(note) <= 2000))),
+    CONSTRAINT damage_evidence_photo_id_check CHECK (((photo_id IS NULL) OR (length(photo_id) <= 255))),
+    CONSTRAINT damage_evidence_role_check CHECK ((role = ANY (ARRAY['before'::text, 'after'::text, 'support'::text]))),
+    CONSTRAINT damage_evidence_uploaded_role_check CHECK ((uploaded_role = ANY (ARRAY['vendor'::text, 'customer'::text, 'admin'::text])))
+);
+
+--
+-- Name: TABLE damage_evidence; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.damage_evidence IS 'Photos and statements attached to a damage report. Append-only, enforced by a trigger: evidence is added, never replaced or removed';
+
+--
+-- Name: damage_report_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.damage_report_events (
+    id bigint NOT NULL,
+    report_id uuid NOT NULL,
+    event text NOT NULL,
+    actor_id uuid,
+    actor_role text NOT NULL,
+    note text,
+    data jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT damage_report_events_actor_role_check CHECK ((actor_role = ANY (ARRAY['vendor'::text, 'customer'::text, 'admin'::text, 'system'::text]))),
+    CONSTRAINT damage_report_events_event_check CHECK ((event = ANY (ARRAY['opened'::text, 'comment'::text, 'evidence_added'::text, 'status_changed'::text, 'cost_changed'::text, 'repair_changed'::text, 'responsibility_set'::text, 'escalated'::text, 'resolved'::text, 'withdrawn'::text]))),
+    CONSTRAINT damage_report_events_note_check CHECK (((note IS NULL) OR (length(note) <= 2000)))
+);
+
+--
+-- Name: TABLE damage_report_events; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.damage_report_events IS 'Everything that has happened to a damage report, in order. Append-only, enforced by a trigger';
+
+--
+-- Name: damage_report_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.damage_report_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: damage_report_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.damage_report_events_id_seq OWNED BY public.damage_report_events.id;
+
+--
+-- Name: damage_reports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.damage_reports (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    booking_id uuid NOT NULL,
+    vendor_id uuid NOT NULL,
+    booking_line_id uuid NOT NULL,
+    inventory_item_id uuid,
+    kind text NOT NULL,
+    qty integer NOT NULL,
+    category text NOT NULL,
+    description text NOT NULL,
+    condition_before text,
+    condition_after text,
+    estimated_cost_paise integer DEFAULT 0 NOT NULL,
+    actual_cost_paise integer,
+    expected_qty integer,
+    returned_qty integer,
+    responsible_party text DEFAULT 'undetermined'::text NOT NULL,
+    resolution text,
+    repair_status text DEFAULT 'not_required'::text NOT NULL,
+    repaired_at timestamp with time zone,
+    status text DEFAULT 'open'::text NOT NULL,
+    charge_id uuid,
+    created_by uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_at timestamp with time zone,
+    CONSTRAINT damage_reports_actual_cost_paise_check CHECK (((actual_cost_paise IS NULL) OR ((actual_cost_paise >= 0) AND (actual_cost_paise <= 100000000)))),
+    CONSTRAINT damage_reports_category_check CHECK ((category = ANY (ARRAY['broken'::text, 'torn'::text, 'stained'::text, 'burnt'::text, 'scratched'::text, 'part_missing'::text, 'water_damage'::text, 'soiled'::text, 'lost'::text, 'not_returned'::text, 'other'::text]))),
+    CONSTRAINT damage_reports_condition_after_check CHECK ((condition_after = ANY (ARRAY['new'::text, 'good'::text, 'used'::text, 'needs_repair'::text]))),
+    CONSTRAINT damage_reports_condition_before_check CHECK ((condition_before = ANY (ARRAY['new'::text, 'good'::text, 'used'::text, 'needs_repair'::text]))),
+    CONSTRAINT damage_reports_description_check CHECK (((length(btrim(description)) >= 3) AND (length(btrim(description)) <= 2000))),
+    CONSTRAINT damage_reports_estimated_cost_paise_check CHECK (((estimated_cost_paise >= 0) AND (estimated_cost_paise <= 100000000))),
+    CONSTRAINT damage_reports_expected_qty_check CHECK (((expected_qty IS NULL) OR (expected_qty >= 0))),
+    CONSTRAINT damage_reports_kind_check CHECK ((kind = ANY (ARRAY['damage'::text, 'missing'::text]))),
+    CONSTRAINT damage_reports_missing_check CHECK (((kind = 'missing'::text) = ((expected_qty IS NOT NULL) AND (returned_qty IS NOT NULL)))),
+    CONSTRAINT damage_reports_qty_check CHECK (((qty >= 1) AND (qty <= 100000))),
+    CONSTRAINT damage_reports_repair_kind_check CHECK (((repair_status = 'not_required'::text) OR (kind = 'damage'::text))),
+    CONSTRAINT damage_reports_repair_status_check CHECK ((repair_status = ANY (ARRAY['not_required'::text, 'requested'::text, 'in_progress'::text, 'repaired'::text, 'written_off'::text]))),
+    CONSTRAINT damage_reports_repaired_check CHECK (((repair_status = 'repaired'::text) = (repaired_at IS NOT NULL))),
+    CONSTRAINT damage_reports_resolution_check CHECK (((resolution IS NULL) OR (length(resolution) <= 2000))),
+    CONSTRAINT damage_reports_resolved_check CHECK (((status = 'resolved'::text) = (resolved_at IS NOT NULL))),
+    CONSTRAINT damage_reports_responsible_party_check CHECK ((responsible_party = ANY (ARRAY['undetermined'::text, 'customer'::text, 'vendor'::text, 'driver'::text, 'shared'::text, 'no_fault'::text]))),
+    CONSTRAINT damage_reports_returned_qty_check CHECK (((returned_qty IS NULL) OR (returned_qty >= 0))),
+    CONSTRAINT damage_reports_status_check CHECK ((status = ANY (ARRAY['open'::text, 'under_review'::text, 'agreed'::text, 'disputed'::text, 'escalated'::text, 'resolved'::text, 'withdrawn'::text])))
+);
+
+--
+-- Name: TABLE damage_reports; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.damage_reports IS 'One damage incident or one missing-item investigation on one booking line: what happened, what it costs, whose fault (if anyone''s), and how the argument about it ended';
+
+--
+-- Name: COLUMN damage_reports.responsible_party; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.damage_reports.responsible_party IS 'Starts undetermined and is only ever moved by a person. Liability is never assigned to the customer automatically';
+
+--
+-- Name: COLUMN damage_reports.charge_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.damage_reports.charge_id IS 'The booking_charges row this report produced, if any. A report with no charge is a vendor absorbing the cost, and is still on the item''s record';
+
+--
+-- Name: delivery_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.delivery_runs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    booking_id uuid NOT NULL,
+    vendor_id uuid NOT NULL,
+    kind text NOT NULL,
+    status text DEFAULT 'scheduled'::text NOT NULL,
+    window_from timestamp with time zone NOT NULL,
+    window_to timestamp with time zone NOT NULL,
+    address text NOT NULL,
+    landmark text,
+    lat numeric(9,6),
+    lng numeric(9,6),
+    contact_name text,
+    contact_phone text,
+    instructions text,
+    driver_id uuid,
+    vehicle_id uuid,
+    staff_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    assigned_at timestamp with time zone,
+    dispatched_at timestamp with time zone,
+    started_at timestamp with time zone,
+    completed_at timestamp with time zone,
+    failure_reason text,
+    attempt integer DEFAULT 1 NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT delivery_runs_address_check CHECK (((length(btrim(address)) >= 5) AND (length(btrim(address)) <= 300))),
+    CONSTRAINT delivery_runs_assigned_check CHECK (((status = ANY (ARRAY['scheduled'::text, 'cancelled'::text, 'failed'::text])) OR (driver_id IS NOT NULL))),
+    CONSTRAINT delivery_runs_attempt_check CHECK (((attempt >= 1) AND (attempt <= 20))),
+    CONSTRAINT delivery_runs_contact_name_check CHECK (((contact_name IS NULL) OR (length(contact_name) <= 80))),
+    CONSTRAINT delivery_runs_contact_phone_check CHECK (((contact_phone IS NULL) OR (contact_phone ~ '^[6-9][0-9]{9}$'::text))),
+    CONSTRAINT delivery_runs_done_check CHECK (((status = 'delivered'::text) = (completed_at IS NOT NULL))),
+    CONSTRAINT delivery_runs_failure_check CHECK (((status = 'failed'::text) = (failure_reason IS NOT NULL))),
+    CONSTRAINT delivery_runs_failure_reason_check CHECK (((failure_reason IS NULL) OR ((length(failure_reason) >= 3) AND (length(failure_reason) <= 500)))),
+    CONSTRAINT delivery_runs_instructions_check CHECK (((instructions IS NULL) OR (length(instructions) <= 1000))),
+    CONSTRAINT delivery_runs_kind_check CHECK ((kind = ANY (ARRAY['delivery'::text, 'pickup'::text]))),
+    CONSTRAINT delivery_runs_landmark_check CHECK (((landmark IS NULL) OR (length(landmark) <= 120))),
+    CONSTRAINT delivery_runs_pin_check CHECK (((lat IS NULL) = (lng IS NULL))),
+    CONSTRAINT delivery_runs_status_check CHECK ((status = ANY (ARRAY['scheduled'::text, 'assigned'::text, 'dispatched'::text, 'out_for_delivery'::text, 'delivered'::text, 'failed'::text, 'cancelled'::text]))),
+    CONSTRAINT delivery_runs_window_check CHECK ((window_to > window_from))
+);
+
+--
+-- Name: TABLE delivery_runs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.delivery_runs IS 'One trip out to a venue or one trip back: the window, the address as given to the driver, who is driving, and how far the trip has got (scheduled → assigned → dispatched → out_for_delivery → delivered, or failed)';
+
+--
+-- Name: COLUMN delivery_runs.vendor_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.delivery_runs.vendor_id IS 'The booking''s vendor, copied so a vendor''s schedule does not join every booking they have';
+
+--
+-- Name: COLUMN delivery_runs.address; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.delivery_runs.address IS 'Copied from the event when the run is planned; editing the event afterwards must not move the lorry';
+
+--
+-- Name: COLUMN delivery_runs.contact_phone; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.delivery_runs.contact_phone IS 'Who the driver rings at the gate. Shown to the assigned driver only, and only while the run is live';
+
+--
+-- Name: COLUMN delivery_runs.staff_ids; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.delivery_runs.staff_ids IS 'Helpers riding along, as resources(kind = ''staff''); the driver is driver_id';
+
+--
+-- Name: COLUMN delivery_runs.attempt; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.delivery_runs.attempt IS 'Which try this is. A failed run is never edited back to life — a retry is a new row with attempt + 1';
+
+--
 -- Name: device_tokens; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1193,6 +1663,232 @@ CREATE TABLE public.device_tokens (
 --
 
 COMMENT ON TABLE public.device_tokens IS 'Firebase push tokens, per phone and app (customer or partner).';
+
+--
+-- Name: dispute_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.dispute_events (
+    id bigint NOT NULL,
+    dispute_id uuid NOT NULL,
+    event text NOT NULL,
+    actor_id uuid,
+    actor_role text NOT NULL,
+    internal boolean DEFAULT false NOT NULL,
+    note text,
+    data jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT dispute_events_actor_role_check CHECK ((actor_role = ANY (ARRAY['customer'::text, 'vendor'::text, 'admin'::text, 'system'::text]))),
+    CONSTRAINT dispute_events_event_check CHECK ((event = ANY (ARRAY['opened'::text, 'assigned'::text, 'status_changed'::text, 'note'::text, 'evidence_requested'::text, 'evidence_added'::text, 'decided'::text, 'escalated'::text, 'reopened'::text]))),
+    CONSTRAINT dispute_events_note_check CHECK (((note IS NULL) OR (length(note) <= 4000)))
+);
+
+--
+-- Name: TABLE dispute_events; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.dispute_events IS 'Everything that has happened to a dispute, in order. Append-only, enforced by a trigger; `internal` rows are admin working notes and are never shown to either party';
+
+--
+-- Name: dispute_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.dispute_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: dispute_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.dispute_events_id_seq OWNED BY public.dispute_events.id;
+
+--
+-- Name: dispute_evidence; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.dispute_evidence (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    dispute_id uuid NOT NULL,
+    role text NOT NULL,
+    photo_id text,
+    note text,
+    uploaded_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT dispute_evidence_content CHECK (((photo_id IS NOT NULL) OR (note IS NOT NULL))),
+    CONSTRAINT dispute_evidence_note_check CHECK (((note IS NULL) OR (length(note) <= 4000))),
+    CONSTRAINT dispute_evidence_photo_id_check CHECK (((photo_id IS NULL) OR (length(photo_id) <= 255))),
+    CONSTRAINT dispute_evidence_role_check CHECK ((role = ANY (ARRAY['customer'::text, 'vendor'::text, 'admin'::text])))
+);
+
+--
+-- Name: TABLE dispute_evidence; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.dispute_evidence IS 'Photos and statements attached to a dispute. Append-only: evidence is added, never replaced or removed';
+
+--
+-- Name: disputes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.disputes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    booking_id uuid NOT NULL,
+    kind text NOT NULL,
+    charge_id uuid,
+    damage_report_id uuid,
+    raised_by_role text NOT NULL,
+    raised_by uuid,
+    subject text NOT NULL,
+    details text NOT NULL,
+    amount_paise integer,
+    status text DEFAULT 'open'::text NOT NULL,
+    assigned_to uuid,
+    decision text,
+    decision_note text,
+    resolved_by uuid,
+    resolved_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT disputes_amount_paise_check CHECK (((amount_paise IS NULL) OR ((amount_paise > 0) AND (amount_paise <= 100000000)))),
+    CONSTRAINT disputes_decision_check CHECK ((decision = ANY (ARRAY['customer'::text, 'vendor'::text, 'split'::text, 'no_fault'::text]))),
+    CONSTRAINT disputes_decision_note_check CHECK (((decision_note IS NULL) OR (length(decision_note) <= 4000))),
+    CONSTRAINT disputes_details_check CHECK (((length(btrim(details)) >= 3) AND (length(btrim(details)) <= 4000))),
+    CONSTRAINT disputes_kind_check CHECK ((kind = ANY (ARRAY['charge'::text, 'damage'::text, 'service'::text, 'payment'::text, 'other'::text]))),
+    CONSTRAINT disputes_raised_by_role_check CHECK ((raised_by_role = ANY (ARRAY['customer'::text, 'vendor'::text, 'admin'::text]))),
+    CONSTRAINT disputes_resolved_check CHECK (((status = ANY (ARRAY['resolved'::text, 'rejected'::text])) = (resolved_at IS NOT NULL))),
+    CONSTRAINT disputes_resolved_has_decision CHECK (((status <> 'resolved'::text) OR (decision IS NOT NULL))),
+    CONSTRAINT disputes_resolver_check CHECK (((resolved_at IS NULL) = (resolved_by IS NULL))),
+    CONSTRAINT disputes_status_check CHECK ((status = ANY (ARRAY['open'::text, 'under_review'::text, 'resolved'::text, 'rejected'::text, 'escalated'::text]))),
+    CONSTRAINT disputes_subject_check CHECK (((length(btrim(subject)) >= 3) AND (length(btrim(subject)) <= 200)))
+);
+
+--
+-- Name: TABLE disputes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.disputes IS 'A case file for an argument about one booking: what it is about, who raised it, who is looking at it, and how it ended. Points at the charge or damage report it concerns rather than copying the money';
+
+--
+-- Name: event_budget_categories; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.event_budget_categories (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_id uuid NOT NULL,
+    name text NOT NULL,
+    limit_paise bigint,
+    sort_order integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT event_budget_categories_limit_paise_check CHECK (((limit_paise IS NULL) OR (limit_paise >= 0))),
+    CONSTRAINT event_budget_categories_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 60)))
+);
+
+--
+-- Name: TABLE event_budget_categories; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.event_budget_categories IS 'Budget headings a customer splits an event under (tent, catering, …). Per event, not global.';
+
+--
+-- Name: COLUMN event_budget_categories.limit_paise; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.event_budget_categories.limit_paise IS 'What the customer means to cap this heading at. NULL means no cap set yet.';
+
+--
+-- Name: event_expenses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.event_expenses (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_id uuid NOT NULL,
+    category_id uuid,
+    title text NOT NULL,
+    estimated_paise bigint DEFAULT 0 NOT NULL,
+    actual_paise bigint DEFAULT 0 NOT NULL,
+    paid_paise bigint DEFAULT 0 NOT NULL,
+    spent_on date,
+    vendor_id uuid,
+    booking_id uuid,
+    note text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT event_expenses_actual_paise_check CHECK ((actual_paise >= 0)),
+    CONSTRAINT event_expenses_estimated_paise_check CHECK ((estimated_paise >= 0)),
+    CONSTRAINT event_expenses_note_check CHECK (((note IS NULL) OR (length(note) <= 500))),
+    CONSTRAINT event_expenses_paid_paise_check CHECK ((paid_paise >= 0)),
+    CONSTRAINT event_expenses_paid_within_actual CHECK ((paid_paise <= GREATEST(actual_paise, estimated_paise))),
+    CONSTRAINT event_expenses_title_check CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 120)))
+);
+
+--
+-- Name: TABLE event_expenses; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.event_expenses IS 'Planned and real spending against an event. A row with booking_id mirrors a real booking and is maintained by the server.';
+
+--
+-- Name: COLUMN event_expenses.estimated_paise; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.event_expenses.estimated_paise IS 'The guess made while planning.';
+
+--
+-- Name: COLUMN event_expenses.actual_paise; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.event_expenses.actual_paise IS 'What it actually came to.';
+
+--
+-- Name: COLUMN event_expenses.paid_paise; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.event_expenses.paid_paise IS 'How much of it has been handed over so far.';
+
+--
+-- Name: event_tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.event_tasks (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_id uuid NOT NULL,
+    title text NOT NULL,
+    category text,
+    due_on date,
+    priority text DEFAULT 'normal'::text NOT NULL,
+    done_at timestamp with time zone,
+    note text,
+    sort_order integer DEFAULT 0 NOT NULL,
+    reminded_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT event_tasks_category_check CHECK (((category IS NULL) OR (length(category) <= 40))),
+    CONSTRAINT event_tasks_note_check CHECK (((note IS NULL) OR (length(note) <= 500))),
+    CONSTRAINT event_tasks_priority_check CHECK ((priority = ANY (ARRAY['low'::text, 'normal'::text, 'high'::text]))),
+    CONSTRAINT event_tasks_title_check CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 120)))
+);
+
+--
+-- Name: TABLE event_tasks; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.event_tasks IS 'Checklist for an event: book the tent, confirm the guest list. Owned through its event.';
+
+--
+-- Name: COLUMN event_tasks.done_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.event_tasks.done_at IS 'When it was ticked off. NULL means still pending.';
+
+--
+-- Name: COLUMN event_tasks.reminded_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.event_tasks.reminded_at IS 'When a reminder was last sent, so the sweep does not send the same one twice.';
 
 --
 -- Name: events; Type: TABLE; Schema: public; Owner: -
@@ -1335,6 +2031,85 @@ CREATE TABLE public.handover_codes (
 COMMENT ON TABLE public.handover_codes IS 'One-time codes the customer reads out at a handover, delivery or return; a new one replaces the unused one';
 
 --
+-- Name: inspiration_categories; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.inspiration_categories (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    key text NOT NULL,
+    name_en text NOT NULL,
+    name_hi text NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT inspiration_categories_key_check CHECK ((key ~ '^[a-z][a-z0-9_]{1,30}$'::text)),
+    CONSTRAINT inspiration_categories_name_en_check CHECK (((length(btrim(name_en)) >= 1) AND (length(btrim(name_en)) <= 60))),
+    CONSTRAINT inspiration_categories_name_hi_check CHECK (((length(btrim(name_hi)) >= 1) AND (length(btrim(name_hi)) <= 60)))
+);
+
+--
+-- Name: TABLE inspiration_categories; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.inspiration_categories IS 'Headings for the inspiration gallery (mandap, stage, lighting …). Both languages, because the apps are bilingual.';
+
+--
+-- Name: inspiration_items; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.inspiration_items (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    category_id uuid NOT NULL,
+    title text NOT NULL,
+    description text,
+    public_id text NOT NULL,
+    width integer NOT NULL,
+    height integer NOT NULL,
+    blurhash text,
+    tags text[] DEFAULT '{}'::text[] NOT NULL,
+    is_published boolean DEFAULT false NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT inspiration_items_blurhash_check CHECK (((blurhash IS NULL) OR (length(blurhash) <= 100))),
+    CONSTRAINT inspiration_items_description_check CHECK (((description IS NULL) OR (length(description) <= 1000))),
+    CONSTRAINT inspiration_items_height_check CHECK (((height >= 1) AND (height <= 20000))),
+    CONSTRAINT inspiration_items_public_id_check CHECK (((length(public_id) >= 1) AND (length(public_id) <= 255))),
+    CONSTRAINT inspiration_items_title_check CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 120))),
+    CONSTRAINT inspiration_items_width_check CHECK (((width >= 1) AND (width <= 20000)))
+);
+
+--
+-- Name: TABLE inspiration_items; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.inspiration_items IS 'Gallery pictures with their heading and tags. Written by admins; customers only ever read published rows.';
+
+--
+-- Name: COLUMN inspiration_items.is_published; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.inspiration_items.is_published IS 'Drafts are invisible to customers. Only an admin route can set this.';
+
+--
+-- Name: inspiration_saves; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.inspiration_saves (
+    customer_id uuid NOT NULL,
+    item_id uuid NOT NULL,
+    note text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT inspiration_saves_note_check CHECK (((note IS NULL) OR (length(note) <= 500)))
+);
+
+--
+-- Name: TABLE inspiration_saves; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.inspiration_saves IS 'Pictures a customer kept, with their own note. Owned by the customer; the primary key makes a duplicate save impossible.';
+
+--
 -- Name: inventory_items; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1344,7 +2119,6 @@ CREATE TABLE public.inventory_items (
     name text NOT NULL,
     unit text DEFAULT 'piece'::text NOT NULL,
     total_qty integer NOT NULL,
-    repair_qty integer DEFAULT 0 NOT NULL,
     rent_paise integer DEFAULT 0 NOT NULL,
     rent_per text DEFAULT 'booking'::text NOT NULL,
     deposit_paise integer DEFAULT 0 NOT NULL,
@@ -1364,23 +2138,27 @@ CREATE TABLE public.inventory_items (
     max_days integer,
     deleted_at timestamp with time zone,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT inventory_items_check CHECK ((repair_qty <= total_qty)),
+    damaged_qty integer DEFAULT 0 NOT NULL,
+    maintenance_qty integer DEFAULT 0 NOT NULL,
+    repair_qty integer GENERATED ALWAYS AS ((damaged_qty + maintenance_qty)) STORED NOT NULL,
     CONSTRAINT inventory_items_condition_check CHECK ((condition = ANY (ARRAY['new'::text, 'good'::text, 'used'::text, 'needs_repair'::text]))),
     CONSTRAINT inventory_items_damage_paise_check CHECK ((damage_paise >= 0)),
+    CONSTRAINT inventory_items_damaged_qty_check CHECK ((damaged_qty >= 0)),
     CONSTRAINT inventory_items_days_check CHECK (((max_days IS NULL) OR (max_days >= min_days))),
     CONSTRAINT inventory_items_deleted_inactive CHECK (((deleted_at IS NULL) OR (NOT is_active))),
     CONSTRAINT inventory_items_deposit_paise_check CHECK ((deposit_paise >= 0)),
     CONSTRAINT inventory_items_description_check CHECK ((length(description) <= 1000)),
+    CONSTRAINT inventory_items_maintenance_qty_check CHECK ((maintenance_qty >= 0)),
     CONSTRAINT inventory_items_max_days_check CHECK (((max_days IS NULL) OR ((max_days >= 1) AND (max_days <= 60)))),
     CONSTRAINT inventory_items_max_qty_check CHECK (((max_qty IS NULL) OR (max_qty >= 1))),
     CONSTRAINT inventory_items_min_days_check CHECK (((min_days >= 1) AND (min_days <= 60))),
     CONSTRAINT inventory_items_min_qty_check CHECK ((min_qty >= 1)),
     CONSTRAINT inventory_items_missing_paise_check CHECK ((missing_paise >= 0)),
+    CONSTRAINT inventory_items_out_of_use_check CHECK (((damaged_qty + maintenance_qty) <= total_qty)),
     CONSTRAINT inventory_items_quality_check CHECK ((quality = ANY (ARRAY['basic'::text, 'standard'::text, 'premium'::text, 'custom'::text]))),
     CONSTRAINT inventory_items_quality_label_check CHECK ((length(quality_label) <= 30)),
     CONSTRAINT inventory_items_rent_paise_check CHECK ((rent_paise >= 0)),
     CONSTRAINT inventory_items_rent_per_check CHECK ((rent_per = ANY (ARRAY['booking'::text, 'day'::text]))),
-    CONSTRAINT inventory_items_repair_qty_check CHECK ((repair_qty >= 0)),
     CONSTRAINT inventory_items_total_qty_check CHECK ((total_qty >= 0)),
     CONSTRAINT inventory_items_unit_check CHECK (((length(unit) >= 1) AND (length(unit) <= 20)))
 );
@@ -1390,12 +2168,6 @@ CREATE TABLE public.inventory_items (
 --
 
 COMMENT ON TABLE public.inventory_items IS 'Rental stock (plates, chairs, speakers, coolers …): how many exist, how many are in repair, price, deposit and damage charge per unit';
-
---
--- Name: COLUMN inventory_items.repair_qty; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.inventory_items.repair_qty IS 'Units out of use (damaged, being repaired or cleaned); not bookable';
 
 --
 -- Name: COLUMN inventory_items.quality; Type: COMMENT; Schema: public; Owner: -
@@ -1422,6 +2194,24 @@ COMMENT ON COLUMN public.inventory_items.missing_paise IS 'Charge per unit not r
 COMMENT ON COLUMN public.inventory_items.deleted_at IS 'Removed by the vendor but kept because bookings or stock records point to it';
 
 --
+-- Name: COLUMN inventory_items.damaged_qty; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.inventory_items.damaged_qty IS 'Units broken and not bookable: waiting to be repaired or written off';
+
+--
+-- Name: COLUMN inventory_items.maintenance_qty; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.inventory_items.maintenance_qty IS 'Units out for cleaning or servicing and expected back; not bookable';
+
+--
+-- Name: COLUMN inventory_items.repair_qty; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.inventory_items.repair_qty IS 'Units out of use (damaged + maintenance), never bookable. Generated: write to the two columns it sums';
+
+--
 -- Name: inventory_movements; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1434,7 +2224,14 @@ CREATE TABLE public.inventory_movements (
     note text,
     actor_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT inventory_movements_kind_check CHECK ((kind = ANY (ARRAY['dispatch'::text, 'return'::text, 'damaged'::text, 'missing'::text, 'repaired'::text, 'written_off'::text, 'added'::text, 'removed'::text]))),
+    bucket text,
+    prev_qty integer,
+    new_qty integer,
+    CONSTRAINT inventory_movements_bucket_check CHECK ((bucket = ANY (ARRAY['total'::text, 'damaged'::text, 'maintenance'::text]))),
+    CONSTRAINT inventory_movements_kind_check CHECK ((kind = ANY (ARRAY['dispatch'::text, 'return'::text, 'damaged'::text, 'missing'::text, 'repaired'::text, 'written_off'::text, 'added'::text, 'removed'::text, 'initial'::text, 'maintenance'::text, 'serviced'::text, 'adjusted'::text]))),
+    CONSTRAINT inventory_movements_new_qty_check CHECK ((new_qty >= 0)),
+    CONSTRAINT inventory_movements_prev_new_check CHECK ((((prev_qty IS NULL) = (new_qty IS NULL)) AND ((prev_qty IS NULL) OR (bucket IS NOT NULL)) AND ((prev_qty IS NULL) OR (abs((new_qty - prev_qty)) = qty)))),
+    CONSTRAINT inventory_movements_prev_qty_check CHECK ((prev_qty >= 0)),
     CONSTRAINT inventory_movements_qty_check CHECK ((qty > 0))
 );
 
@@ -1442,7 +2239,31 @@ CREATE TABLE public.inventory_movements (
 -- Name: TABLE inventory_movements; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.inventory_movements IS 'Every change to rental stock: dispatch, return, damage, missing, repair, write-off';
+COMMENT ON TABLE public.inventory_movements IS 'Every physical change to rental stock — opening count, additions, removals, damage, repair, maintenance, service, write-off, dispatch and return — with the bucket it moved and that bucket either side. Reservations and releases are not duplicated here: capacity_holds already records them';
+
+--
+-- Name: COLUMN inventory_movements.note; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.inventory_movements.note IS 'Why it moved, in the vendor''s words; required for a manual adjustment';
+
+--
+-- Name: COLUMN inventory_movements.bucket; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.inventory_movements.bucket IS 'Which stock number moved: total, damaged or maintenance. NULL for dispatch/return, which move units without changing a bucket';
+
+--
+-- Name: COLUMN inventory_movements.prev_qty; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.inventory_movements.prev_qty IS 'That bucket before the movement (NULL on rows written before 2026-11-20)';
+
+--
+-- Name: COLUMN inventory_movements.new_qty; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.inventory_movements.new_qty IS 'That bucket after the movement; always prev_qty ± qty';
 
 --
 -- Name: inventory_movements_id_seq; Type: SEQUENCE; Schema: public; Owner: -
@@ -1843,6 +2664,47 @@ COMMENT ON COLUMN public.platform_settings.cancellation IS 'Default cancellation
 COMMENT ON COLUMN public.platform_settings.updated_by IS 'The admin who last saved; every change is also in admin_audit_log';
 
 --
+-- Name: refund_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.refund_requests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    booking_id uuid NOT NULL,
+    dispute_id uuid,
+    requested_by_role text NOT NULL,
+    requested_by uuid,
+    reason text NOT NULL,
+    amount_paise integer NOT NULL,
+    from_vendor_payout boolean DEFAULT false NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    decided_by uuid,
+    decided_at timestamp with time zone,
+    decision_note text,
+    refund_id uuid,
+    processed_at timestamp with time zone,
+    last_error text,
+    idempotency_key text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT refund_requests_amount_paise_check CHECK (((amount_paise > 0) AND (amount_paise <= 100000000))),
+    CONSTRAINT refund_requests_decided_check CHECK (((status = 'pending'::text) = (decided_at IS NULL))),
+    CONSTRAINT refund_requests_decider_check CHECK (((decided_at IS NULL) = (decided_by IS NULL))),
+    CONSTRAINT refund_requests_decision_note_check CHECK (((decision_note IS NULL) OR (length(decision_note) <= 500))),
+    CONSTRAINT refund_requests_idempotency_key_check CHECK (((idempotency_key IS NULL) OR ((length(idempotency_key) >= 8) AND (length(idempotency_key) <= 120)))),
+    CONSTRAINT refund_requests_processed_check CHECK (((status = 'processed'::text) = (processed_at IS NOT NULL))),
+    CONSTRAINT refund_requests_reason_check CHECK (((length(btrim(reason)) >= 3) AND (length(btrim(reason)) <= 500))),
+    CONSTRAINT refund_requests_refund_check CHECK (((status <> 'processed'::text) OR (refund_id IS NOT NULL))),
+    CONSTRAINT refund_requests_requested_by_role_check CHECK ((requested_by_role = ANY (ARRAY['customer'::text, 'vendor'::text, 'admin'::text]))),
+    CONSTRAINT refund_requests_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'processed'::text, 'failed'::text])))
+);
+
+--
+-- Name: TABLE refund_requests; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.refund_requests IS 'A request for money back on a booking: who asked, why, how much, who decided, and the queued refund it produced. One live request per booking';
+
+--
 -- Name: refunds; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1926,6 +2788,7 @@ CREATE TABLE public.resources (
     reject_reason text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    user_id uuid,
     CONSTRAINT resources_kind_check CHECK ((kind = ANY (ARRAY['vehicle'::text, 'driver'::text, 'staff'::text, 'artist'::text, 'venue'::text, 'equipment'::text, 'crew'::text]))),
     CONSTRAINT resources_status_check CHECK ((status = ANY (ARRAY['active'::text, 'maintenance'::text, 'inactive'::text]))),
     CONSTRAINT resources_verification_check CHECK ((verification = ANY (ARRAY['not_required'::text, 'pending'::text, 'approved'::text, 'rejected'::text, 'suspended'::text])))
@@ -1936,6 +2799,12 @@ CREATE TABLE public.resources (
 --
 
 COMMENT ON TABLE public.resources IS 'Vehicles, drivers, staff, artists, halls and equipment sets that one booking at a time can use; attributes validated per kind in code';
+
+--
+-- Name: COLUMN resources.user_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.resources.user_id IS 'For a driver or staff member who logs in: the account they use. NULL means the vendor records this person''s work on their behalf';
 
 --
 -- Name: reviews; Type: TABLE; Schema: public; Owner: -
@@ -1959,6 +2828,107 @@ CREATE TABLE public.reviews (
 --
 
 COMMENT ON TABLE public.reviews IS 'One rating and comment per completed booking, with an optional vendor reply. Hidden reviews do not count in the rating.';
+
+--
+-- Name: risk_case_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.risk_case_events (
+    id bigint NOT NULL,
+    case_id uuid NOT NULL,
+    admin_id uuid,
+    event text NOT NULL,
+    note text,
+    data jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: risk_case_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.risk_case_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: risk_case_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.risk_case_events_id_seq OWNED BY public.risk_case_events.id;
+
+--
+-- Name: risk_case_signals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.risk_case_signals (
+    case_id uuid NOT NULL,
+    signal_id bigint NOT NULL
+);
+
+--
+-- Name: risk_cases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.risk_cases (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    subject_kind text NOT NULL,
+    subject_id uuid NOT NULL,
+    score integer NOT NULL,
+    band text NOT NULL,
+    status text DEFAULT 'open'::text NOT NULL,
+    assigned_to uuid,
+    opened_at timestamp with time zone DEFAULT now() NOT NULL,
+    closed_at timestamp with time zone,
+    closed_by uuid,
+    resolution text,
+    CONSTRAINT risk_cases_band_check CHECK ((band = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text]))),
+    CONSTRAINT risk_cases_closed_has_reason CHECK ((((status = ANY (ARRAY['cleared'::text, 'action_taken'::text])) = (closed_at IS NOT NULL)) AND ((closed_at IS NULL) OR ((resolution IS NOT NULL) AND (length(btrim(resolution)) >= 3))))),
+    CONSTRAINT risk_cases_score_check CHECK ((score >= 0)),
+    CONSTRAINT risk_cases_status_check CHECK ((status = ANY (ARRAY['open'::text, 'investigating'::text, 'cleared'::text, 'action_taken'::text]))),
+    CONSTRAINT risk_cases_subject_kind_check CHECK ((subject_kind = ANY (ARRAY['user'::text, 'vendor'::text])))
+);
+
+--
+-- Name: risk_signals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.risk_signals (
+    id bigint NOT NULL,
+    subject_kind text NOT NULL,
+    subject_id uuid NOT NULL,
+    rule text NOT NULL,
+    score integer NOT NULL,
+    severity text NOT NULL,
+    window_from timestamp with time zone NOT NULL,
+    window_to timestamp with time zone NOT NULL,
+    evidence jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT risk_signals_score_check CHECK (((score > 0) AND (score <= 100))),
+    CONSTRAINT risk_signals_severity_check CHECK ((severity = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text]))),
+    CONSTRAINT risk_signals_subject_kind_check CHECK ((subject_kind = ANY (ARRAY['user'::text, 'vendor'::text]))),
+    CONSTRAINT risk_signals_window CHECK ((window_to > window_from))
+);
+
+--
+-- Name: risk_signals_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.risk_signals_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: risk_signals_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.risk_signals_id_seq OWNED BY public.risk_signals.id;
 
 --
 -- Name: service_addons; Type: TABLE; Schema: public; Owner: -
@@ -2261,6 +3231,7 @@ CREATE TABLE public.users (
     is_blocked boolean DEFAULT false NOT NULL,
     deleted_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    announcements_opt_out boolean DEFAULT false NOT NULL,
     CONSTRAINT users_language_check CHECK ((language = ANY (ARRAY['en'::text, 'hi'::text])))
 );
 
@@ -2269,6 +3240,12 @@ CREATE TABLE public.users (
 --
 
 COMMENT ON TABLE public.users IS 'Everyone who logs in with a phone number: customers and vendors (a vendor is a user with a row in vendors). Deleted accounts keep the row with the phone replaced, for old bookings.';
+
+--
+-- Name: COLUMN users.announcements_opt_out; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.users.announcements_opt_out IS 'Switches off admin broadcasts. Transactional notifications (bookings, payments, handover) are unaffected.';
 
 --
 -- Name: vendor_bank_accounts; Type: TABLE; Schema: public; Owner: -
@@ -2321,6 +3298,94 @@ CREATE TABLE public.vendor_documents (
 --
 
 COMMENT ON TABLE public.vendor_documents IS 'Private ID documents (Aadhaar, PAN, GST, shop photo) for verification; only the last 4 Aadhaar digits are stored.';
+
+--
+-- Name: vendor_expense_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.vendor_expense_events (
+    id bigint NOT NULL,
+    expense_id uuid NOT NULL,
+    vendor_id uuid NOT NULL,
+    event text NOT NULL,
+    actor_id uuid,
+    data jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT vendor_expense_events_event_check CHECK ((event = ANY (ARRAY['recorded'::text, 'changed'::text, 'removed'::text])))
+);
+
+--
+-- Name: TABLE vendor_expense_events; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.vendor_expense_events IS 'Every write to a vendor''s expense book, in order. Append-only, enforced by a trigger; survives the deletion of the expense itself';
+
+--
+-- Name: vendor_expense_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.vendor_expense_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: vendor_expense_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.vendor_expense_events_id_seq OWNED BY public.vendor_expense_events.id;
+
+--
+-- Name: vendor_expenses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.vendor_expenses (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    vendor_id uuid NOT NULL,
+    category text NOT NULL,
+    amount_paise integer NOT NULL,
+    spent_on date NOT NULL,
+    payee text,
+    note text,
+    payment_method text DEFAULT 'cash'::text NOT NULL,
+    booking_id uuid,
+    receipt_photo_id text,
+    created_by uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT vendor_expenses_amount_paise_check CHECK (((amount_paise > 0) AND (amount_paise <= 100000000))),
+    CONSTRAINT vendor_expenses_category_check CHECK ((category = ANY (ARRAY['staff'::text, 'delivery'::text, 'transport'::text, 'fuel'::text, 'rent'::text, 'utilities'::text, 'purchase'::text, 'repair'::text, 'maintenance'::text, 'marketing'::text, 'food'::text, 'packaging'::text, 'tax'::text, 'other'::text]))),
+    CONSTRAINT vendor_expenses_note_check CHECK (((note IS NULL) OR (length(note) <= 300))),
+    CONSTRAINT vendor_expenses_payee_check CHECK (((payee IS NULL) OR ((length(btrim(payee)) >= 1) AND (length(btrim(payee)) <= 120)))),
+    CONSTRAINT vendor_expenses_payment_method_check CHECK ((payment_method = ANY (ARRAY['cash'::text, 'upi'::text, 'bank'::text, 'card'::text, 'other'::text]))),
+    CONSTRAINT vendor_expenses_receipt_photo_id_check CHECK (((receipt_photo_id IS NULL) OR (length(receipt_photo_id) <= 255)))
+);
+
+--
+-- Name: TABLE vendor_expenses; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.vendor_expenses IS 'Money a vendor spent running their business, entered by them. The only part of their P&L that is not derivable from bookings, payouts, commission and damage';
+
+--
+-- Name: COLUMN vendor_expenses.spent_on; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.vendor_expenses.spent_on IS 'The day the money left, not the day the row was created; the P&L is keyed on this';
+
+--
+-- Name: COLUMN vendor_expenses.booking_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.vendor_expenses.booking_id IS 'Optional job costing. Null for a cost that belongs to no single booking, like rent';
+
+--
+-- Name: COLUMN vendor_expenses.receipt_photo_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.vendor_expenses.receipt_photo_id IS 'Cloudinary public_id inside this vendor''s own folder; private to them';
 
 --
 -- Name: vendor_views; Type: TABLE; Schema: public; Owner: -
@@ -2379,7 +3444,10 @@ CREATE TABLE public.vendors (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     service_radius_km integer,
     gstin text,
+    info_requested_at timestamp with time zone,
+    info_requested text,
     CONSTRAINT vendors_gstin_check CHECK ((gstin ~ '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$'::text)),
+    CONSTRAINT vendors_info_requested_check CHECK (((info_requested IS NULL) OR (length(info_requested) <= 500))),
     CONSTRAINT vendors_service_radius_km_check CHECK (((service_radius_km >= 1) AND (service_radius_km <= 500)))
 );
 
@@ -2400,6 +3468,12 @@ COMMENT ON COLUMN public.vendors.service_radius_km IS 'Usual travel range from t
 --
 
 COMMENT ON COLUMN public.vendors.gstin IS 'The vendor''s GST number, if registered; customer invoices are tax invoices only with it';
+
+--
+-- Name: COLUMN vendors.info_requested; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.vendors.info_requested IS 'What a verifier asked the vendor to send or fix, when the profile was returned for more information rather than rejected';
 
 --
 -- Name: webhook_events; Type: TABLE; Schema: public; Owner: -
@@ -2493,6 +3567,18 @@ ALTER TABLE ONLY public.coupon_redemptions ALTER COLUMN id SET DEFAULT nextval('
 ALTER TABLE ONLY public.coupons ALTER COLUMN id SET DEFAULT nextval('public.coupons_id_seq'::regclass);
 
 --
+-- Name: damage_report_events id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_report_events ALTER COLUMN id SET DEFAULT nextval('public.damage_report_events_id_seq'::regclass);
+
+--
+-- Name: dispute_events id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dispute_events ALTER COLUMN id SET DEFAULT nextval('public.dispute_events_id_seq'::regclass);
+
+--
 -- Name: featured_plans id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -2517,6 +3603,18 @@ ALTER TABLE ONLY public.messages ALTER COLUMN id SET DEFAULT nextval('public.mes
 ALTER TABLE ONLY public.notifications ALTER COLUMN id SET DEFAULT nextval('public.notifications_id_seq'::regclass);
 
 --
+-- Name: risk_case_events id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_case_events ALTER COLUMN id SET DEFAULT nextval('public.risk_case_events_id_seq'::regclass);
+
+--
+-- Name: risk_signals id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_signals ALTER COLUMN id SET DEFAULT nextval('public.risk_signals_id_seq'::regclass);
+
+--
 -- Name: service_config_history id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -2527,6 +3625,12 @@ ALTER TABLE ONLY public.service_config_history ALTER COLUMN id SET DEFAULT nextv
 --
 
 ALTER TABLE ONLY public.system_alerts ALTER COLUMN id SET DEFAULT nextval('public.system_alerts_id_seq'::regclass);
+
+--
+-- Name: vendor_expense_events id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_expense_events ALTER COLUMN id SET DEFAULT nextval('public.vendor_expense_events_id_seq'::regclass);
 
 --
 -- Name: webhook_events id; Type: DEFAULT; Schema: public; Owner: -
@@ -2640,6 +3744,20 @@ ALTER TABLE ONLY public.bookings
     ADD CONSTRAINT bookings_pkey PRIMARY KEY (id);
 
 --
+-- Name: broadcast_recipients broadcast_recipients_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.broadcast_recipients
+    ADD CONSTRAINT broadcast_recipients_pkey PRIMARY KEY (broadcast_id, user_id);
+
+--
+-- Name: broadcasts broadcasts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.broadcasts
+    ADD CONSTRAINT broadcasts_pkey PRIMARY KEY (id);
+
+--
 -- Name: capacity_holds capacity_holds_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2689,6 +3807,13 @@ ALTER TABLE ONLY public.cities
     ADD CONSTRAINT cities_pkey PRIMARY KEY (id);
 
 --
+-- Name: city_categories city_categories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.city_categories
+    ADD CONSTRAINT city_categories_pkey PRIMARY KEY (city_id, category_id);
+
+--
 -- Name: commission_dues commission_dues_booking_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2701,6 +3826,20 @@ ALTER TABLE ONLY public.commission_dues
 
 ALTER TABLE ONLY public.commission_dues
     ADD CONSTRAINT commission_dues_pkey PRIMARY KEY (id);
+
+--
+-- Name: commission_rules commission_rules_no_overlap; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commission_rules
+    ADD CONSTRAINT commission_rules_no_overlap EXCLUDE USING gist (scope_key WITH =, tstzrange(effective_from, effective_to) WITH &&);
+
+--
+-- Name: commission_rules commission_rules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commission_rules
+    ADD CONSTRAINT commission_rules_pkey PRIMARY KEY (id);
 
 --
 -- Name: complaints complaints_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -2724,11 +3863,25 @@ ALTER TABLE ONLY public.conversations
     ADD CONSTRAINT conversations_pkey PRIMARY KEY (id);
 
 --
+-- Name: coupon_cities coupon_cities_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coupon_cities
+    ADD CONSTRAINT coupon_cities_pkey PRIMARY KEY (coupon_id, city_id);
+
+--
 -- Name: coupon_redemptions coupon_redemptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.coupon_redemptions
     ADD CONSTRAINT coupon_redemptions_pkey PRIMARY KEY (id);
+
+--
+-- Name: coupon_vendors coupon_vendors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coupon_vendors
+    ADD CONSTRAINT coupon_vendors_pkey PRIMARY KEY (coupon_id, vendor_id);
 
 --
 -- Name: coupons coupons_code_key; Type: CONSTRAINT; Schema: public; Owner: -
@@ -2752,6 +3905,34 @@ ALTER TABLE ONLY public.customer_licences
     ADD CONSTRAINT customer_licences_pkey PRIMARY KEY (user_id);
 
 --
+-- Name: damage_evidence damage_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_evidence
+    ADD CONSTRAINT damage_evidence_pkey PRIMARY KEY (id);
+
+--
+-- Name: damage_report_events damage_report_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_report_events
+    ADD CONSTRAINT damage_report_events_pkey PRIMARY KEY (id);
+
+--
+-- Name: damage_reports damage_reports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_reports
+    ADD CONSTRAINT damage_reports_pkey PRIMARY KEY (id);
+
+--
+-- Name: delivery_runs delivery_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.delivery_runs
+    ADD CONSTRAINT delivery_runs_pkey PRIMARY KEY (id);
+
+--
 -- Name: device_tokens device_tokens_fcm_token_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2764,6 +3945,55 @@ ALTER TABLE ONLY public.device_tokens
 
 ALTER TABLE ONLY public.device_tokens
     ADD CONSTRAINT device_tokens_pkey PRIMARY KEY (id);
+
+--
+-- Name: dispute_events dispute_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dispute_events
+    ADD CONSTRAINT dispute_events_pkey PRIMARY KEY (id);
+
+--
+-- Name: dispute_evidence dispute_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dispute_evidence
+    ADD CONSTRAINT dispute_evidence_pkey PRIMARY KEY (id);
+
+--
+-- Name: disputes disputes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.disputes
+    ADD CONSTRAINT disputes_pkey PRIMARY KEY (id);
+
+--
+-- Name: event_budget_categories event_budget_categories_event_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_budget_categories
+    ADD CONSTRAINT event_budget_categories_event_id_name_key UNIQUE (event_id, name);
+
+--
+-- Name: event_budget_categories event_budget_categories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_budget_categories
+    ADD CONSTRAINT event_budget_categories_pkey PRIMARY KEY (id);
+
+--
+-- Name: event_expenses event_expenses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_expenses
+    ADD CONSTRAINT event_expenses_pkey PRIMARY KEY (id);
+
+--
+-- Name: event_tasks event_tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_tasks
+    ADD CONSTRAINT event_tasks_pkey PRIMARY KEY (id);
 
 --
 -- Name: events events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -2806,6 +4036,34 @@ ALTER TABLE ONLY public.featured_purchases
 
 ALTER TABLE ONLY public.handover_codes
     ADD CONSTRAINT handover_codes_pkey PRIMARY KEY (id);
+
+--
+-- Name: inspiration_categories inspiration_categories_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.inspiration_categories
+    ADD CONSTRAINT inspiration_categories_key_key UNIQUE (key);
+
+--
+-- Name: inspiration_categories inspiration_categories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.inspiration_categories
+    ADD CONSTRAINT inspiration_categories_pkey PRIMARY KEY (id);
+
+--
+-- Name: inspiration_items inspiration_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.inspiration_items
+    ADD CONSTRAINT inspiration_items_pkey PRIMARY KEY (id);
+
+--
+-- Name: inspiration_saves inspiration_saves_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.inspiration_saves
+    ADD CONSTRAINT inspiration_saves_pkey PRIMARY KEY (customer_id, item_id);
 
 --
 -- Name: inventory_items inventory_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -2969,6 +4227,13 @@ ALTER TABLE ONLY public.platform_settings
     ADD CONSTRAINT platform_settings_pkey PRIMARY KEY (id);
 
 --
+-- Name: refund_requests refund_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.refund_requests
+    ADD CONSTRAINT refund_requests_pkey PRIMARY KEY (id);
+
+--
 -- Name: refunds refunds_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3016,6 +4281,34 @@ ALTER TABLE ONLY public.reviews
 
 ALTER TABLE ONLY public.reviews
     ADD CONSTRAINT reviews_pkey PRIMARY KEY (id);
+
+--
+-- Name: risk_case_events risk_case_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_case_events
+    ADD CONSTRAINT risk_case_events_pkey PRIMARY KEY (id);
+
+--
+-- Name: risk_case_signals risk_case_signals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_case_signals
+    ADD CONSTRAINT risk_case_signals_pkey PRIMARY KEY (case_id, signal_id);
+
+--
+-- Name: risk_cases risk_cases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_cases
+    ADD CONSTRAINT risk_cases_pkey PRIMARY KEY (id);
+
+--
+-- Name: risk_signals risk_signals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_signals
+    ADD CONSTRAINT risk_signals_pkey PRIMARY KEY (id);
 
 --
 -- Name: service_addons service_addons_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -3109,6 +4402,20 @@ ALTER TABLE ONLY public.vendor_documents
     ADD CONSTRAINT vendor_documents_pkey PRIMARY KEY (id);
 
 --
+-- Name: vendor_expense_events vendor_expense_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_expense_events
+    ADD CONSTRAINT vendor_expense_events_pkey PRIMARY KEY (id);
+
+--
+-- Name: vendor_expenses vendor_expenses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_expenses
+    ADD CONSTRAINT vendor_expenses_pkey PRIMARY KEY (id);
+
+--
 -- Name: vendor_views vendor_views_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3144,10 +4451,28 @@ ALTER TABLE ONLY public.webhook_events
     ADD CONSTRAINT webhook_events_provider_event_id_key UNIQUE (provider, event_id);
 
 --
+-- Name: admin_audit_log_actor; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX admin_audit_log_actor ON public.admin_audit_log USING btree (admin_id, id DESC);
+
+--
 -- Name: admin_audit_log_created_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX admin_audit_log_created_at_idx ON public.admin_audit_log USING btree (created_at DESC);
+
+--
+-- Name: admin_audit_log_request; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX admin_audit_log_request ON public.admin_audit_log USING btree (request_id) WHERE (request_id IS NOT NULL);
+
+--
+-- Name: admin_audit_log_target; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX admin_audit_log_target ON public.admin_audit_log USING btree (target_type, target_id, id DESC);
 
 --
 -- Name: admin_audit_log_target_type_target_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -3166,6 +4491,12 @@ CREATE INDEX booking_changes_booking_idx ON public.booking_changes USING btree (
 --
 
 CREATE UNIQUE INDEX booking_changes_one_open ON public.booking_changes USING btree (booking_id) WHERE (status = 'requested'::text);
+
+--
+-- Name: booking_charges_agreed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX booking_charges_agreed_idx ON public.booking_charges USING btree (booking_id) WHERE (status = ANY (ARRAY['accepted'::text, 'resolved'::text]));
 
 --
 -- Name: booking_charges_booking_idx; Type: INDEX; Schema: public; Owner: -
@@ -3196,6 +4527,12 @@ CREATE INDEX bookings_customer_id_created_at_idx ON public.bookings USING btree 
 --
 
 CREATE INDEX bookings_customer_requested_idx ON public.bookings USING btree (customer_id) WHERE (status = 'requested'::public.booking_status);
+
+--
+-- Name: bookings_day_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX bookings_day_status ON public.bookings USING btree (day, status);
 
 --
 -- Name: bookings_group_idx; Type: INDEX; Schema: public; Owner: -
@@ -3276,6 +4613,18 @@ CREATE INDEX bookings_status_respond_by_idx ON public.bookings USING btree (stat
 CREATE INDEX bookings_vendor_id_day_idx ON public.bookings USING btree (vendor_id, day);
 
 --
+-- Name: broadcasts_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX broadcasts_due ON public.broadcasts USING btree (scheduled_at) WHERE (status = 'scheduled'::text);
+
+--
+-- Name: broadcasts_queue; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX broadcasts_queue ON public.broadcasts USING btree (status, created_at DESC);
+
+--
 -- Name: capacity_holds_booking_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3288,10 +4637,28 @@ CREATE INDEX capacity_holds_booking_idx ON public.capacity_holds USING btree (bo
 CREATE INDEX capacity_holds_pool_idx ON public.capacity_holds USING gist (pool_key, period) WHERE (status = ANY (ARRAY['hold'::text, 'active'::text]));
 
 --
+-- Name: capacity_holds_pool_recent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX capacity_holds_pool_recent_idx ON public.capacity_holds USING btree (pool_key, created_at DESC);
+
+--
 -- Name: cash_receipts_booking_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX cash_receipts_booking_idx ON public.cash_receipts USING btree (booking_id, created_at);
+
+--
+-- Name: cash_receipts_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX cash_receipts_created_idx ON public.cash_receipts USING btree (created_at DESC);
+
+--
+-- Name: categories_parent; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX categories_parent ON public.categories USING btree (parent_id, sort_order) WHERE (parent_id IS NOT NULL);
 
 --
 -- Name: checkouts_idempotency_key; Type: INDEX; Schema: public; Owner: -
@@ -3304,6 +4671,12 @@ CREATE UNIQUE INDEX checkouts_idempotency_key ON public.checkouts USING btree (c
 --
 
 CREATE INDEX commission_dues_open_idx ON public.commission_dues USING btree (vendor_id, created_at) WHERE (status = 'open'::text);
+
+--
+-- Name: commission_rules_lookup_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX commission_rules_lookup_idx ON public.commission_rules USING btree (scope_key, effective_from DESC);
 
 --
 -- Name: complaints_raised_by_idx; Type: INDEX; Schema: public; Owner: -
@@ -3348,10 +4721,172 @@ CREATE INDEX coupon_redemptions_customer_id_coupon_id_idx ON public.coupon_redem
 CREATE UNIQUE INDEX coupon_redemptions_one_live_per_booking ON public.coupon_redemptions USING btree (booking_id) WHERE (status <> 'released'::text);
 
 --
+-- Name: damage_evidence_report_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX damage_evidence_report_idx ON public.damage_evidence USING btree (report_id, created_at);
+
+--
+-- Name: damage_report_events_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX damage_report_events_idx ON public.damage_report_events USING btree (report_id, id);
+
+--
+-- Name: damage_reports_booking_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX damage_reports_booking_idx ON public.damage_reports USING btree (booking_id, created_at DESC);
+
+--
+-- Name: damage_reports_escalated_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX damage_reports_escalated_idx ON public.damage_reports USING btree (created_at) WHERE (status = 'escalated'::text);
+
+--
+-- Name: damage_reports_item_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX damage_reports_item_idx ON public.damage_reports USING btree (inventory_item_id, created_at DESC) WHERE (inventory_item_id IS NOT NULL);
+
+--
+-- Name: damage_reports_line_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX damage_reports_line_idx ON public.damage_reports USING btree (booking_line_id);
+
+--
+-- Name: damage_reports_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX damage_reports_open_idx ON public.damage_reports USING btree (vendor_id, created_at DESC) WHERE (status <> ALL (ARRAY['resolved'::text, 'withdrawn'::text]));
+
+--
+-- Name: damage_reports_repair_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX damage_reports_repair_idx ON public.damage_reports USING btree (vendor_id, repair_status) WHERE (repair_status = ANY (ARRAY['requested'::text, 'in_progress'::text]));
+
+--
+-- Name: damage_reports_repaired_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX damage_reports_repaired_idx ON public.damage_reports USING btree (vendor_id, repaired_at) WHERE (repair_status = 'repaired'::text);
+
+--
+-- Name: delivery_runs_booking_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX delivery_runs_booking_idx ON public.delivery_runs USING btree (booking_id, created_at DESC);
+
+--
+-- Name: delivery_runs_driver_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX delivery_runs_driver_idx ON public.delivery_runs USING btree (driver_id, window_from) WHERE ((driver_id IS NOT NULL) AND (status <> ALL (ARRAY['delivered'::text, 'failed'::text, 'cancelled'::text])));
+
+--
+-- Name: delivery_runs_one_live; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX delivery_runs_one_live ON public.delivery_runs USING btree (booking_id, kind) WHERE (status <> ALL (ARRAY['failed'::text, 'cancelled'::text]));
+
+--
+-- Name: delivery_runs_ontime; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX delivery_runs_ontime ON public.delivery_runs USING btree (vendor_id, completed_at) WHERE (status = 'delivered'::text);
+
+--
+-- Name: delivery_runs_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX delivery_runs_open_idx ON public.delivery_runs USING btree (vendor_id, window_from) WHERE (status <> ALL (ARRAY['delivered'::text, 'failed'::text, 'cancelled'::text]));
+
+--
+-- Name: delivery_runs_vendor_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX delivery_runs_vendor_idx ON public.delivery_runs USING btree (vendor_id, window_from DESC);
+
+--
 -- Name: device_tokens_user_id_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX device_tokens_user_id_app_idx ON public.device_tokens USING btree (user_id, app);
+
+--
+-- Name: dispute_events_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX dispute_events_idx ON public.dispute_events USING btree (dispute_id, id);
+
+--
+-- Name: dispute_evidence_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX dispute_evidence_idx ON public.dispute_evidence USING btree (dispute_id, created_at);
+
+--
+-- Name: disputes_assigned_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX disputes_assigned_idx ON public.disputes USING btree (assigned_to, created_at DESC) WHERE (assigned_to IS NOT NULL);
+
+--
+-- Name: disputes_booking_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX disputes_booking_idx ON public.disputes USING btree (booking_id, created_at DESC);
+
+--
+-- Name: disputes_one_live_per_charge; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX disputes_one_live_per_charge ON public.disputes USING btree (charge_id) WHERE ((charge_id IS NOT NULL) AND (status <> ALL (ARRAY['resolved'::text, 'rejected'::text])));
+
+--
+-- Name: disputes_one_live_per_report; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX disputes_one_live_per_report ON public.disputes USING btree (damage_report_id) WHERE ((damage_report_id IS NOT NULL) AND (status <> ALL (ARRAY['resolved'::text, 'rejected'::text])));
+
+--
+-- Name: disputes_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX disputes_open_idx ON public.disputes USING btree (created_at) WHERE (status = ANY (ARRAY['open'::text, 'under_review'::text, 'escalated'::text]));
+
+--
+-- Name: event_expenses_by_category; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX event_expenses_by_category ON public.event_expenses USING btree (category_id) WHERE (category_id IS NOT NULL);
+
+--
+-- Name: event_expenses_by_event; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX event_expenses_by_event ON public.event_expenses USING btree (event_id, created_at DESC);
+
+--
+-- Name: event_expenses_one_per_booking; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX event_expenses_one_per_booking ON public.event_expenses USING btree (booking_id) WHERE (booking_id IS NOT NULL);
+
+--
+-- Name: event_tasks_by_event; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX event_tasks_by_event ON public.event_tasks USING btree (event_id, due_on, sort_order);
+
+--
+-- Name: event_tasks_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX event_tasks_due ON public.event_tasks USING btree (due_on) WHERE (done_at IS NULL);
 
 --
 -- Name: events_customer_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -3372,10 +4907,46 @@ CREATE INDEX featured_purchases_status_paid_at_idx ON public.featured_purchases 
 CREATE INDEX featured_purchases_vendor_id_created_at_idx ON public.featured_purchases USING btree (vendor_id, created_at DESC);
 
 --
+-- Name: featured_purchases_vendor_paid_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX featured_purchases_vendor_paid_idx ON public.featured_purchases USING btree (vendor_id, paid_at) WHERE (status = 'paid'::text);
+
+--
 -- Name: handover_codes_open_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX handover_codes_open_idx ON public.handover_codes USING btree (booking_id, phase) WHERE (used_at IS NULL);
+
+--
+-- Name: inspiration_items_published; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX inspiration_items_published ON public.inspiration_items USING btree (category_id, created_at DESC) WHERE is_published;
+
+--
+-- Name: inspiration_items_search; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX inspiration_items_search ON public.inspiration_items USING gin (to_tsvector('simple'::regconfig, ((title || ' '::text) || COALESCE(description, ''::text))));
+
+--
+-- Name: inspiration_items_tags; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX inspiration_items_tags ON public.inspiration_items USING gin (tags);
+
+--
+-- Name: inspiration_saves_by_customer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX inspiration_saves_by_customer ON public.inspiration_saves USING btree (customer_id, created_at DESC);
+
+--
+-- Name: inventory_items_attention_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX inventory_items_attention_idx ON public.inventory_items USING btree (vendor_id) WHERE ((deleted_at IS NULL) AND ((damaged_qty > 0) OR (maintenance_qty > 0) OR (condition = 'needs_repair'::text)));
 
 --
 -- Name: inventory_items_category_idx; Type: INDEX; Schema: public; Owner: -
@@ -3522,6 +5093,12 @@ CREATE UNIQUE INDEX payments_group_booking_idx ON public.payments USING btree (o
 CREATE INDEX payments_open_idx ON public.payments USING btree (created_at) WHERE (status = 'created'::public.payment_status);
 
 --
+-- Name: payments_paid_day; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX payments_paid_day ON public.payments USING btree (paid_at) WHERE (status = ANY (ARRAY['paid'::public.payment_status, 'refunded'::public.payment_status]));
+
+--
 -- Name: payments_razorpay_payment_id_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3540,10 +5117,40 @@ CREATE UNIQUE INDEX payouts_one_per_booking ON public.payouts USING btree (booki
 CREATE INDEX payouts_status_release_after_idx ON public.payouts USING btree (status, release_after);
 
 --
+-- Name: payouts_vendor_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX payouts_vendor_created_idx ON public.payouts USING btree (vendor_id, created_at DESC);
+
+--
 -- Name: payouts_vendor_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX payouts_vendor_id_idx ON public.payouts USING btree (vendor_id, release_after DESC);
+
+--
+-- Name: refund_requests_booking_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX refund_requests_booking_idx ON public.refund_requests USING btree (booking_id, created_at DESC);
+
+--
+-- Name: refund_requests_idempotency; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX refund_requests_idempotency ON public.refund_requests USING btree (idempotency_key) WHERE (idempotency_key IS NOT NULL);
+
+--
+-- Name: refund_requests_one_live_per_booking; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX refund_requests_one_live_per_booking ON public.refund_requests USING btree (booking_id) WHERE (status = ANY (ARRAY['pending'::text, 'approved'::text]));
+
+--
+-- Name: refund_requests_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX refund_requests_pending_idx ON public.refund_requests USING btree (created_at) WHERE (status = ANY (ARRAY['pending'::text, 'approved'::text]));
 
 --
 -- Name: refunds_booking_idx; Type: INDEX; Schema: public; Owner: -
@@ -3570,6 +5177,12 @@ CREATE INDEX reservations_booking_idx ON public.reservations USING btree (bookin
 CREATE INDEX reservations_expiry_idx ON public.reservations USING btree (expires_at) WHERE (status = 'hold'::text);
 
 --
+-- Name: resources_user_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX resources_user_idx ON public.resources USING btree (user_id) WHERE (user_id IS NOT NULL);
+
+--
 -- Name: resources_vehicle_registration_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3582,6 +5195,12 @@ CREATE UNIQUE INDEX resources_vehicle_registration_key ON public.resources USING
 CREATE INDEX resources_vendor_kind_idx ON public.resources USING btree (vendor_id, kind);
 
 --
+-- Name: resources_vendor_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX resources_vendor_user ON public.resources USING btree (vendor_id, user_id) WHERE (user_id IS NOT NULL);
+
+--
 -- Name: reviews_customer_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3592,6 +5211,60 @@ CREATE INDEX reviews_customer_id_idx ON public.reviews USING btree (customer_id)
 --
 
 CREATE INDEX reviews_vendor_id_created_at_idx ON public.reviews USING btree (vendor_id, created_at DESC) WHERE (NOT is_hidden);
+
+--
+-- Name: reviews_vendor_visible; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX reviews_vendor_visible ON public.reviews USING btree (vendor_id, rating) WHERE (NOT is_hidden);
+
+--
+-- Name: risk_case_events_case; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX risk_case_events_case ON public.risk_case_events USING btree (case_id, id);
+
+--
+-- Name: risk_case_signals_one_case; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX risk_case_signals_one_case ON public.risk_case_signals USING btree (signal_id);
+
+--
+-- Name: risk_cases_assigned; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX risk_cases_assigned ON public.risk_cases USING btree (assigned_to) WHERE (closed_at IS NULL);
+
+--
+-- Name: risk_cases_one_live_per_subject; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX risk_cases_one_live_per_subject ON public.risk_cases USING btree (subject_kind, subject_id) WHERE (closed_at IS NULL);
+
+--
+-- Name: risk_cases_queue; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX risk_cases_queue ON public.risk_cases USING btree (status, score DESC, opened_at);
+
+--
+-- Name: risk_signals_once; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX risk_signals_once ON public.risk_signals USING btree (subject_kind, subject_id, rule, window_from);
+
+--
+-- Name: risk_signals_recent; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX risk_signals_recent ON public.risk_signals USING btree (created_at DESC);
+
+--
+-- Name: risk_signals_subject; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX risk_signals_subject ON public.risk_signals USING btree (subject_kind, subject_id, id DESC);
 
 --
 -- Name: service_addons_vendor_idx; Type: INDEX; Schema: public; Owner: -
@@ -3648,6 +5321,30 @@ CREATE INDEX system_alerts_open_idx ON public.system_alerts USING btree (created
 CREATE INDEX vendor_documents_vendor_id_created_at_idx ON public.vendor_documents USING btree (vendor_id, created_at DESC);
 
 --
+-- Name: vendor_expense_events_expense_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX vendor_expense_events_expense_idx ON public.vendor_expense_events USING btree (expense_id, id);
+
+--
+-- Name: vendor_expense_events_vendor_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX vendor_expense_events_vendor_idx ON public.vendor_expense_events USING btree (vendor_id, id DESC);
+
+--
+-- Name: vendor_expenses_booking_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX vendor_expenses_booking_idx ON public.vendor_expenses USING btree (booking_id) WHERE (booking_id IS NOT NULL);
+
+--
+-- Name: vendor_expenses_vendor_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX vendor_expenses_vendor_idx ON public.vendor_expenses USING btree (vendor_id, spent_on DESC, id);
+
+--
 -- Name: vendor_views_by_day; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3678,6 +5375,12 @@ CREATE INDEX vendors_city_id_category_id_status_idx ON public.vendors USING btre
 CREATE INDEX webhook_events_open_idx ON public.webhook_events USING btree (received_at) WHERE (status = ANY (ARRAY['received'::text, 'failed'::text]));
 
 --
+-- Name: admin_audit_log admin_audit_log_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER admin_audit_log_append_only BEFORE DELETE OR UPDATE ON public.admin_audit_log FOR EACH ROW EXECUTE FUNCTION public.admin_audit_append_only();
+
+--
 -- Name: booking_charges booking_charges_state; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -3694,6 +5397,60 @@ CREATE TRIGGER bookings_state_guard BEFORE INSERT OR UPDATE ON public.bookings F
 --
 
 CREATE TRIGGER bookings_state_log AFTER INSERT OR UPDATE ON public.bookings FOR EACH ROW EXECUTE FUNCTION public.booking_state_log();
+
+--
+-- Name: broadcast_recipients broadcast_recipients_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER broadcast_recipients_append_only BEFORE DELETE OR UPDATE ON public.broadcast_recipients FOR EACH ROW EXECUTE FUNCTION public.admin_audit_append_only();
+
+--
+-- Name: categories categories_one_level_trigger; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER categories_one_level_trigger BEFORE INSERT OR UPDATE OF parent_id ON public.categories FOR EACH ROW EXECUTE FUNCTION public.categories_one_level();
+
+--
+-- Name: damage_evidence damage_evidence_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER damage_evidence_append_only BEFORE DELETE OR UPDATE ON public.damage_evidence FOR EACH ROW EXECUTE FUNCTION public.damage_append_only();
+
+--
+-- Name: damage_report_events damage_report_events_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER damage_report_events_append_only BEFORE DELETE OR UPDATE ON public.damage_report_events FOR EACH ROW EXECUTE FUNCTION public.damage_append_only();
+
+--
+-- Name: dispute_events dispute_events_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER dispute_events_append_only BEFORE DELETE OR UPDATE ON public.dispute_events FOR EACH ROW EXECUTE FUNCTION public.admin_ops_append_only();
+
+--
+-- Name: dispute_evidence dispute_evidence_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER dispute_evidence_append_only BEFORE DELETE OR UPDATE ON public.dispute_evidence FOR EACH ROW EXECUTE FUNCTION public.admin_ops_append_only();
+
+--
+-- Name: risk_case_events risk_case_events_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER risk_case_events_append_only BEFORE DELETE OR UPDATE ON public.risk_case_events FOR EACH ROW EXECUTE FUNCTION public.admin_audit_append_only();
+
+--
+-- Name: vendor_expense_events vendor_expense_events_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER vendor_expense_events_append_only BEFORE DELETE OR UPDATE ON public.vendor_expense_events FOR EACH ROW EXECUTE FUNCTION public.vendor_finance_append_only();
+
+--
+-- Name: vendor_expenses vendor_expenses_booking_owner; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER vendor_expenses_booking_owner BEFORE INSERT OR UPDATE OF booking_id, vendor_id ON public.vendor_expenses FOR EACH ROW EXECUTE FUNCTION public.vendor_expenses_booking_owner();
 
 --
 -- Name: admin_audit_log admin_audit_log_admin_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -3794,6 +5551,13 @@ ALTER TABLE ONLY public.booking_state_history
     ADD CONSTRAINT booking_state_history_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES public.bookings(id);
 
 --
+-- Name: bookings bookings_commission_rule_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bookings
+    ADD CONSTRAINT bookings_commission_rule_id_fkey FOREIGN KEY (commission_rule_id) REFERENCES public.commission_rules(id);
+
+--
 -- Name: bookings bookings_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3836,6 +5600,34 @@ ALTER TABLE ONLY public.bookings
     ADD CONSTRAINT bookings_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id);
 
 --
+-- Name: broadcast_recipients broadcast_recipients_broadcast_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.broadcast_recipients
+    ADD CONSTRAINT broadcast_recipients_broadcast_id_fkey FOREIGN KEY (broadcast_id) REFERENCES public.broadcasts(id) ON DELETE CASCADE;
+
+--
+-- Name: broadcast_recipients broadcast_recipients_notification_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.broadcast_recipients
+    ADD CONSTRAINT broadcast_recipients_notification_id_fkey FOREIGN KEY (notification_id) REFERENCES public.notifications(id) ON DELETE SET NULL;
+
+--
+-- Name: broadcast_recipients broadcast_recipients_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.broadcast_recipients
+    ADD CONSTRAINT broadcast_recipients_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: broadcasts broadcasts_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.broadcasts
+    ADD CONSTRAINT broadcasts_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.admin_users(id);
+
+--
 -- Name: capacity_holds capacity_holds_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3864,6 +5656,13 @@ ALTER TABLE ONLY public.cash_receipts
     ADD CONSTRAINT cash_receipts_recorded_by_fkey FOREIGN KEY (recorded_by) REFERENCES public.users(id);
 
 --
+-- Name: categories categories_parent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.categories
+    ADD CONSTRAINT categories_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES public.categories(id) ON DELETE RESTRICT;
+
+--
 -- Name: checkouts checkouts_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3876,6 +5675,20 @@ ALTER TABLE ONLY public.checkouts
 
 ALTER TABLE ONLY public.checkouts
     ADD CONSTRAINT checkouts_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id);
+
+--
+-- Name: city_categories city_categories_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.city_categories
+    ADD CONSTRAINT city_categories_category_id_fkey FOREIGN KEY (category_id) REFERENCES public.categories(id) ON DELETE CASCADE;
+
+--
+-- Name: city_categories city_categories_city_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.city_categories
+    ADD CONSTRAINT city_categories_city_id_fkey FOREIGN KEY (city_id) REFERENCES public.cities(id) ON DELETE CASCADE;
 
 --
 -- Name: commission_dues commission_dues_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -3897,6 +5710,27 @@ ALTER TABLE ONLY public.commission_dues
 
 ALTER TABLE ONLY public.commission_dues
     ADD CONSTRAINT commission_dues_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id);
+
+--
+-- Name: commission_rules commission_rules_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commission_rules
+    ADD CONSTRAINT commission_rules_category_id_fkey FOREIGN KEY (category_id) REFERENCES public.categories(id) ON DELETE CASCADE;
+
+--
+-- Name: commission_rules commission_rules_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commission_rules
+    ADD CONSTRAINT commission_rules_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.admin_users(id);
+
+--
+-- Name: commission_rules commission_rules_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commission_rules
+    ADD CONSTRAINT commission_rules_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE CASCADE;
 
 --
 -- Name: complaints complaints_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -3927,6 +5761,20 @@ ALTER TABLE ONLY public.conversations
     ADD CONSTRAINT conversations_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id);
 
 --
+-- Name: coupon_cities coupon_cities_city_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coupon_cities
+    ADD CONSTRAINT coupon_cities_city_id_fkey FOREIGN KEY (city_id) REFERENCES public.cities(id) ON DELETE CASCADE;
+
+--
+-- Name: coupon_cities coupon_cities_coupon_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coupon_cities
+    ADD CONSTRAINT coupon_cities_coupon_id_fkey FOREIGN KEY (coupon_id) REFERENCES public.coupons(id) ON DELETE CASCADE;
+
+--
 -- Name: coupon_redemptions coupon_redemptions_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3948,6 +5796,20 @@ ALTER TABLE ONLY public.coupon_redemptions
     ADD CONSTRAINT coupon_redemptions_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.users(id);
 
 --
+-- Name: coupon_vendors coupon_vendors_coupon_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coupon_vendors
+    ADD CONSTRAINT coupon_vendors_coupon_id_fkey FOREIGN KEY (coupon_id) REFERENCES public.coupons(id) ON DELETE CASCADE;
+
+--
+-- Name: coupon_vendors coupon_vendors_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.coupon_vendors
+    ADD CONSTRAINT coupon_vendors_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE CASCADE;
+
+--
 -- Name: coupons coupons_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3962,11 +5824,200 @@ ALTER TABLE ONLY public.customer_licences
     ADD CONSTRAINT customer_licences_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 --
+-- Name: damage_evidence damage_evidence_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_evidence
+    ADD CONSTRAINT damage_evidence_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.damage_reports(id) ON DELETE CASCADE;
+
+--
+-- Name: damage_evidence damage_evidence_uploaded_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_evidence
+    ADD CONSTRAINT damage_evidence_uploaded_by_fkey FOREIGN KEY (uploaded_by) REFERENCES public.users(id);
+
+--
+-- Name: damage_report_events damage_report_events_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_report_events
+    ADD CONSTRAINT damage_report_events_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.damage_reports(id) ON DELETE CASCADE;
+
+--
+-- Name: damage_reports damage_reports_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_reports
+    ADD CONSTRAINT damage_reports_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES public.bookings(id);
+
+--
+-- Name: damage_reports damage_reports_booking_line_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_reports
+    ADD CONSTRAINT damage_reports_booking_line_id_fkey FOREIGN KEY (booking_line_id) REFERENCES public.booking_lines(id);
+
+--
+-- Name: damage_reports damage_reports_charge_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_reports
+    ADD CONSTRAINT damage_reports_charge_id_fkey FOREIGN KEY (charge_id) REFERENCES public.booking_charges(id) ON DELETE SET NULL;
+
+--
+-- Name: damage_reports damage_reports_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_reports
+    ADD CONSTRAINT damage_reports_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+--
+-- Name: damage_reports damage_reports_inventory_item_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_reports
+    ADD CONSTRAINT damage_reports_inventory_item_id_fkey FOREIGN KEY (inventory_item_id) REFERENCES public.inventory_items(id);
+
+--
+-- Name: damage_reports damage_reports_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.damage_reports
+    ADD CONSTRAINT damage_reports_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id);
+
+--
+-- Name: delivery_runs delivery_runs_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.delivery_runs
+    ADD CONSTRAINT delivery_runs_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES public.bookings(id);
+
+--
+-- Name: delivery_runs delivery_runs_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.delivery_runs
+    ADD CONSTRAINT delivery_runs_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+--
+-- Name: delivery_runs delivery_runs_driver_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.delivery_runs
+    ADD CONSTRAINT delivery_runs_driver_id_fkey FOREIGN KEY (driver_id) REFERENCES public.resources(id);
+
+--
+-- Name: delivery_runs delivery_runs_vehicle_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.delivery_runs
+    ADD CONSTRAINT delivery_runs_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.resources(id);
+
+--
+-- Name: delivery_runs delivery_runs_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.delivery_runs
+    ADD CONSTRAINT delivery_runs_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id);
+
+--
 -- Name: device_tokens device_tokens_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.device_tokens
     ADD CONSTRAINT device_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+--
+-- Name: dispute_events dispute_events_dispute_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dispute_events
+    ADD CONSTRAINT dispute_events_dispute_id_fkey FOREIGN KEY (dispute_id) REFERENCES public.disputes(id) ON DELETE CASCADE;
+
+--
+-- Name: dispute_evidence dispute_evidence_dispute_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.dispute_evidence
+    ADD CONSTRAINT dispute_evidence_dispute_id_fkey FOREIGN KEY (dispute_id) REFERENCES public.disputes(id) ON DELETE CASCADE;
+
+--
+-- Name: disputes disputes_assigned_to_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.disputes
+    ADD CONSTRAINT disputes_assigned_to_fkey FOREIGN KEY (assigned_to) REFERENCES public.admin_users(id);
+
+--
+-- Name: disputes disputes_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.disputes
+    ADD CONSTRAINT disputes_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES public.bookings(id);
+
+--
+-- Name: disputes disputes_charge_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.disputes
+    ADD CONSTRAINT disputes_charge_id_fkey FOREIGN KEY (charge_id) REFERENCES public.booking_charges(id) ON DELETE SET NULL;
+
+--
+-- Name: disputes disputes_damage_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.disputes
+    ADD CONSTRAINT disputes_damage_report_id_fkey FOREIGN KEY (damage_report_id) REFERENCES public.damage_reports(id) ON DELETE SET NULL;
+
+--
+-- Name: disputes disputes_resolved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.disputes
+    ADD CONSTRAINT disputes_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES public.admin_users(id);
+
+--
+-- Name: event_budget_categories event_budget_categories_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_budget_categories
+    ADD CONSTRAINT event_budget_categories_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
+
+--
+-- Name: event_expenses event_expenses_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_expenses
+    ADD CONSTRAINT event_expenses_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES public.bookings(id) ON DELETE SET NULL;
+
+--
+-- Name: event_expenses event_expenses_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_expenses
+    ADD CONSTRAINT event_expenses_category_id_fkey FOREIGN KEY (category_id) REFERENCES public.event_budget_categories(id) ON DELETE SET NULL;
+
+--
+-- Name: event_expenses event_expenses_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_expenses
+    ADD CONSTRAINT event_expenses_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
+
+--
+-- Name: event_expenses event_expenses_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_expenses
+    ADD CONSTRAINT event_expenses_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE SET NULL;
+
+--
+-- Name: event_tasks event_tasks_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_tasks
+    ADD CONSTRAINT event_tasks_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
 
 --
 -- Name: events events_city_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -4009,6 +6060,34 @@ ALTER TABLE ONLY public.featured_purchases
 
 ALTER TABLE ONLY public.handover_codes
     ADD CONSTRAINT handover_codes_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES public.bookings(id);
+
+--
+-- Name: inspiration_items inspiration_items_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.inspiration_items
+    ADD CONSTRAINT inspiration_items_category_id_fkey FOREIGN KEY (category_id) REFERENCES public.inspiration_categories(id) ON DELETE RESTRICT;
+
+--
+-- Name: inspiration_items inspiration_items_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.inspiration_items
+    ADD CONSTRAINT inspiration_items_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.admin_users(id) ON DELETE SET NULL;
+
+--
+-- Name: inspiration_saves inspiration_saves_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.inspiration_saves
+    ADD CONSTRAINT inspiration_saves_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: inspiration_saves inspiration_saves_item_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.inspiration_saves
+    ADD CONSTRAINT inspiration_saves_item_id_fkey FOREIGN KEY (item_id) REFERENCES public.inspiration_items(id) ON DELETE CASCADE;
 
 --
 -- Name: inventory_items inventory_items_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -4151,6 +6230,34 @@ ALTER TABLE ONLY public.payouts
     ADD CONSTRAINT payouts_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id);
 
 --
+-- Name: refund_requests refund_requests_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.refund_requests
+    ADD CONSTRAINT refund_requests_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES public.bookings(id);
+
+--
+-- Name: refund_requests refund_requests_decided_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.refund_requests
+    ADD CONSTRAINT refund_requests_decided_by_fkey FOREIGN KEY (decided_by) REFERENCES public.admin_users(id);
+
+--
+-- Name: refund_requests refund_requests_dispute_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.refund_requests
+    ADD CONSTRAINT refund_requests_dispute_id_fkey FOREIGN KEY (dispute_id) REFERENCES public.disputes(id) ON DELETE SET NULL;
+
+--
+-- Name: refund_requests refund_requests_refund_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.refund_requests
+    ADD CONSTRAINT refund_requests_refund_id_fkey FOREIGN KEY (refund_id) REFERENCES public.refunds(id) ON DELETE SET NULL;
+
+--
 -- Name: refunds refunds_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4170,6 +6277,13 @@ ALTER TABLE ONLY public.reservations
 
 ALTER TABLE ONLY public.reservations
     ADD CONSTRAINT reservations_resource_id_fkey FOREIGN KEY (resource_id) REFERENCES public.resources(id);
+
+--
+-- Name: resources resources_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.resources
+    ADD CONSTRAINT resources_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 --
 -- Name: resources resources_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -4198,6 +6312,48 @@ ALTER TABLE ONLY public.reviews
 
 ALTER TABLE ONLY public.reviews
     ADD CONSTRAINT reviews_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id);
+
+--
+-- Name: risk_case_events risk_case_events_admin_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_case_events
+    ADD CONSTRAINT risk_case_events_admin_id_fkey FOREIGN KEY (admin_id) REFERENCES public.admin_users(id) ON DELETE SET NULL;
+
+--
+-- Name: risk_case_events risk_case_events_case_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_case_events
+    ADD CONSTRAINT risk_case_events_case_id_fkey FOREIGN KEY (case_id) REFERENCES public.risk_cases(id) ON DELETE CASCADE;
+
+--
+-- Name: risk_case_signals risk_case_signals_case_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_case_signals
+    ADD CONSTRAINT risk_case_signals_case_id_fkey FOREIGN KEY (case_id) REFERENCES public.risk_cases(id) ON DELETE CASCADE;
+
+--
+-- Name: risk_case_signals risk_case_signals_signal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_case_signals
+    ADD CONSTRAINT risk_case_signals_signal_id_fkey FOREIGN KEY (signal_id) REFERENCES public.risk_signals(id) ON DELETE CASCADE;
+
+--
+-- Name: risk_cases risk_cases_assigned_to_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_cases
+    ADD CONSTRAINT risk_cases_assigned_to_fkey FOREIGN KEY (assigned_to) REFERENCES public.admin_users(id) ON DELETE SET NULL;
+
+--
+-- Name: risk_cases risk_cases_closed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.risk_cases
+    ADD CONSTRAINT risk_cases_closed_by_fkey FOREIGN KEY (closed_by) REFERENCES public.admin_users(id) ON DELETE SET NULL;
 
 --
 -- Name: service_addons service_addons_service_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -4310,6 +6466,34 @@ ALTER TABLE ONLY public.vendor_documents
 
 ALTER TABLE ONLY public.vendor_documents
     ADD CONSTRAINT vendor_documents_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id);
+
+--
+-- Name: vendor_expense_events vendor_expense_events_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_expense_events
+    ADD CONSTRAINT vendor_expense_events_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE CASCADE;
+
+--
+-- Name: vendor_expenses vendor_expenses_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_expenses
+    ADD CONSTRAINT vendor_expenses_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES public.bookings(id) ON DELETE SET NULL;
+
+--
+-- Name: vendor_expenses vendor_expenses_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_expenses
+    ADD CONSTRAINT vendor_expenses_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+--
+-- Name: vendor_expenses vendor_expenses_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_expenses
+    ADD CONSTRAINT vendor_expenses_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE CASCADE;
 
 --
 -- Name: vendor_views vendor_views_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -

@@ -719,8 +719,12 @@ export interface InventoryItem {
   rentPaise: number;
   rentPer: RentPer;
   totalQty: number;
-  /** Out of use: damaged, in repair or cleaning. */
+  /** Out of use, the two buckets added up: `damagedQty + maintenanceQty`. Never bookable. */
   repairQty: number;
+  /** Broken: waiting to be repaired or written off. */
+  damagedQty: number;
+  /** Out for cleaning or servicing, and expected back. */
+  maintenanceQty: number;
   depositPaise: number;
   damagePaise: number;
   missingPaise: number;
@@ -735,10 +739,78 @@ export interface InventoryItem {
   isActive: boolean;
   updatedAt: string;
   photos: ItemPhoto[];
-  /** List only: free right now (not held by bookings, not out at events, not in repair). */
-  availableNow?: number;
+  /**
+   * Free at the moment asked about — `total − damaged − maintenance − booked − out`, floored at 0.
+   * Without an `on` parameter that moment is now, so a booking ten days away does not reduce it.
+   */
+  availableNow: number;
+  /** Reserved for a booking covering that moment, still in the yard. */
+  bookedQty: number;
+  /** Dispatched to a customer and not yet checked back in: gone from the yard. */
+  outQty: number;
   /** List only: open bookings that include this item. */
   openBookings?: number;
+}
+
+/** What `POST /v1/partner/inventory/:id/stock` can be asked to do. */
+export type StockAction = 'add' | 'remove' | 'damage' | 'repair' | 'maintenance' | 'service' | 'write_off' | 'adjust';
+
+/** Every kind of row the stock history can show, physical movements and bookings alike. */
+export type MovementKind =
+  | 'initial' | 'added' | 'removed' | 'adjusted'
+  | 'damaged' | 'repaired' | 'maintenance' | 'serviced'
+  | 'written_off' | 'missing' | 'dispatch' | 'return'
+  | 'reserved' | 'blocked' | 'released' | 'hold_expired';
+
+/** One item's five numbers, as the dashboard lists them. */
+export interface StockLine {
+  id: string;
+  name: string;
+  unit: string;
+  totalQty: number;
+  availableNow: number;
+  bookedQty: number;
+  outQty: number;
+  damagedQty: number;
+  maintenanceQty: number;
+}
+
+export interface StockSummary {
+  /** The moment the five numbers describe; they are only ever true of one. */
+  asOf: string;
+  totals: {
+    items: number;
+    totalQty: number;
+    availableQty: number;
+    bookedQty: number;
+    outQty: number;
+    damagedQty: number;
+    maintenanceQty: number;
+    /** Total less damaged and maintenance: what could earn at all. */
+    usableQty: number;
+    /** Committed at the busiest moment still to come, summed over every item. */
+    peakAheadQty: number;
+    utilisationPercent: number;
+    peakAheadPercent: number;
+  };
+  /** Nothing free enough to take even the smallest order this item sells in. */
+  lowStock: (StockLine & { minQty: number })[];
+  attention: (StockLine & { condition: ItemCondition })[];
+  /** Should always be empty; listed rather than hidden by the floor on `availableNow`. */
+  oversold: (StockLine & { shortBy: number })[];
+  /** Promised for later, which the five "as of now" numbers say nothing about. */
+  committedAhead: (StockLine & { peakCommitted: number; spareAtPeak: number })[];
+  recent: (StockMovement & { itemId: string; itemName: string })[];
+}
+
+export interface StockUtilisation {
+  lookaheadDays: number;
+  usableQty: number;
+  peakCommitted: number;
+  spareAtPeak: number;
+  peakPercent: number;
+  upcomingBookings: number;
+  upcomingUnits: number;
 }
 
 export interface InventoryInput {
@@ -749,7 +821,10 @@ export interface InventoryInput {
   rentPaise?: number;
   rentPer?: RentPer;
   totalQty?: number;
+  /** The old single "in repair" box; it means `damagedQty`. Sending both is refused. */
   repairQty?: number;
+  damagedQty?: number;
+  maintenanceQty?: number;
   depositPaise?: number;
   damagePaise?: number;
   missingPaise?: number;
@@ -765,11 +840,26 @@ export interface InventoryInput {
 
 export interface StockMovement {
   id: string;
-  kind: 'dispatch' | 'return' | 'damaged' | 'missing' | 'repaired' | 'written_off' | 'added' | 'removed';
+  kind: MovementKind;
   qty: number;
+  /**
+   * Which number moved, and what it was and became. Null on a reservation (the booking engine's
+   * holds move no bucket) and on rows written before 2026-11-20, which do not know their own before.
+   */
+  bucket: 'total' | 'damaged' | 'maintenance' | null;
+  prevQty: number | null;
+  newQty: number | null;
   note: string | null;
   bookingId: string | null;
-  createdAt: string;
+  actorId: string | null;
+  at: string;
+}
+
+/** A page of stock history, newest first; `nextCursor` is null on the last one. */
+export interface StockHistory {
+  items: StockMovement[];
+  hasMore: boolean;
+  nextCursor: string | null;
 }
 
 export interface StockBlock {
@@ -807,7 +897,12 @@ export interface RentalCatalogue {
   serviceId: string | null;
   settings: Pick<RentalSettings, 'deliveryFeePaise' | 'travelFreeKm' | 'travelPerKmPaise' | 'minOrderPaise' | 'taxPercent' | 'leadTimeHours' | 'approval' | 'instructions' | 'cashAllowed'>;
   categories: { id: string; nameEn: string; nameHi: string; itemCount: number }[];
-  items: Array<Omit<InventoryItem, 'repairQty' | 'totalQty' | 'availableNow' | 'openBookings'> & { stock: number; available: number | null }>;
+  // A customer is told what is bookable and nothing about why the rest is not: the three out-of-use
+  // numbers and the yard's own arithmetic stay on the vendor's side of the wire.
+  items: Array<
+    Omit<InventoryItem, 'repairQty' | 'damagedQty' | 'maintenanceQty' | 'totalQty' | 'availableNow' | 'bookedQty' | 'outQty' | 'openBookings'>
+    & { stock: number; available: number | null }
+  >;
 }
 
 export interface QuoteLine {
@@ -1263,4 +1358,477 @@ export interface Invoice {
   paidPaise?: number;
   refundedPaise?: number;
   note: string;
+}
+
+// ---------- Phase D: delivery & pickup ----------
+
+export type RunKind = 'delivery' | 'pickup';
+
+/**
+ * `scheduled` planned, nobody on it · `assigned` a driver is on it · `dispatched` loaded, counted
+ * out of the yard · `out_for_delivery` on the road · `delivered` done and confirmed at the gate ·
+ * `failed` the trip did not work (a retry is a new run) · `cancelled` called off before it left.
+ */
+export type RunStatus = 'scheduled' | 'assigned' | 'dispatched' | 'out_for_delivery' | 'delivered' | 'failed' | 'cancelled';
+
+/** A driver, vehicle or helper as the schedule shows them. */
+export interface RunPerson {
+  id: string;
+  name: string;
+}
+
+/** GET /v1/partner/deliveries, /v1/partner/deliveries/:id — the vendor's full copy. */
+export interface DeliveryRun {
+  id: string;
+  bookingId: string;
+  kind: RunKind;
+  status: RunStatus;
+  /** Which try this is; a failed run is never edited back to life, a retry is a new row. */
+  attempt: number;
+  windowFrom: string;
+  windowTo: string;
+  address: string;
+  landmark: string | null;
+  lat: number | null;
+  lng: number | null;
+  contactName: string | null;
+  contactPhone: string | null;
+  instructions: string | null;
+  assignedAt: string | null;
+  dispatchedAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  driver: (RunPerson & { phone: string | null; hasLogin: boolean }) | null;
+  vehicle: RunPerson | null;
+  staff: RunPerson[];
+  customerName?: string;
+  customerPhone?: string;
+  vendorName?: string;
+}
+
+/** GET /v1/partner/deliveries — offset-paged, because a schedule is read by the day, not scrolled. */
+export interface DeliveryPage {
+  items: DeliveryRun[];
+  hasMore: boolean;
+  total: number;
+}
+
+/**
+ * GET /v1/driver/tasks, /v1/driver/tasks/:id — the driver's copy.
+ *
+ * Deliberately smaller than the vendor's: no customer id, no money, no roster. `contactPhone` is
+ * who to ring at the gate and is present only while the trip is live.
+ */
+export interface DriverTask {
+  id: string;
+  bookingId: string;
+  kind: RunKind;
+  status: RunStatus;
+  windowFrom: string;
+  windowTo: string;
+  address: string;
+  landmark: string | null;
+  lat: number | null;
+  lng: number | null;
+  instructions: string | null;
+  contactName: string | null;
+  contactPhone: string | null;
+  vendorName: string;
+  vehicle: RunPerson | null;
+  dispatchedAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  failureReason: string | null;
+  attempt: number;
+  /**
+   * What is on the lorry. Present on the **detail** read only, not on the task list. Four fields and
+   * no money: a driver carrying chairs has no business with what the customer paid for them.
+   */
+  lines?: { id: string; name: string; unit: string; qty: number; dispatchedQty: number }[];
+}
+
+export interface DriverTaskPage {
+  items: DriverTask[];
+  hasMore: boolean;
+}
+
+/** GET /v1/driver/me — which vendors this person drives for. */
+export interface DriverProfile {
+  isDriver: boolean;
+  items: {
+    id: string;
+    name: string;
+    status: string;
+    verification: string;
+    vendorId: string;
+    vendorName: string;
+    openTasks: number;
+    completed: number;
+  }[];
+}
+
+/** GET /v1/partner/drivers — the vendor's roster. */
+export interface VendorDriver {
+  id: string;
+  name: string;
+  status: string;
+  verification: string;
+  attributes: Record<string, string | number | boolean>;
+  phone: string | null;
+  loginName: string | null;
+  hasLogin: boolean;
+  openTasks: number;
+  completed: number;
+  failed: number;
+  nextAt: string | null;
+}
+
+/**
+ * GET /v1/bookings/:id/deliveries — the customer's copy: when it is coming, who is bringing it and
+ * how to reach them. Never the vendor's roster, and never the code.
+ */
+export interface CustomerDelivery {
+  id: string;
+  kind: RunKind;
+  status: RunStatus;
+  windowFrom: string;
+  windowTo: string;
+  address: string;
+  landmark: string | null;
+  instructions: string | null;
+  driver: { name: string; phone: string | null } | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  failureReason: string | null;
+  attempt: number;
+}
+
+// ---------- Phase E: damage, missing items and repair ----------
+
+export type ReportKind = 'damage' | 'missing';
+
+export type DamageCategory =
+  | 'broken' | 'torn' | 'stained' | 'burnt' | 'scratched' | 'part_missing'
+  | 'water_damage' | 'soiled' | 'lost' | 'not_returned' | 'other';
+
+/**
+ * `open` just raised · `under_review` being looked at · `agreed` the customer accepted it ·
+ * `disputed` they did not · `escalated` with the EventSeva team · `resolved` closed, with a reason ·
+ * `withdrawn` the vendor took it back.
+ */
+export type ReportStatus = 'open' | 'under_review' | 'agreed' | 'disputed' | 'escalated' | 'resolved' | 'withdrawn';
+
+export type RepairStatus = 'not_required' | 'requested' | 'in_progress' | 'repaired' | 'written_off';
+
+/**
+ * Who is answerable. Starts `undetermined` and is only ever moved by a person — nothing assigns
+ * liability to a customer automatically. `no_fault` is for the cases where nobody is to blame.
+ */
+export type ResponsibleParty = 'undetermined' | 'customer' | 'vendor' | 'driver' | 'shared' | 'no_fault';
+
+/** One piece of evidence. Append-only: these are added, never replaced or removed. */
+export interface DamageEvidence {
+  id: string;
+  role: 'before' | 'after' | 'support';
+  photoId: string | null;
+  note: string | null;
+  uploadedRole: 'vendor' | 'customer' | 'admin';
+  createdAt: string;
+}
+
+/** Everything that has happened to a report, in order. Also append-only. */
+export interface DamageEvent {
+  id: number;
+  event: 'opened' | 'comment' | 'evidence_added' | 'status_changed' | 'cost_changed'
+       | 'repair_changed' | 'responsibility_set' | 'escalated' | 'resolved' | 'withdrawn';
+  actorRole: 'vendor' | 'customer' | 'admin' | 'system';
+  actorName: string | null;
+  note: string | null;
+  data: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface DamageReport {
+  id: string;
+  bookingId: string;
+  lineId: string;
+  itemId: string | null;
+  itemName: string;
+  unit: string;
+  kind: ReportKind;
+  qty: number;
+  category: DamageCategory;
+  description: string;
+  /** What the item was like leaving the yard, from the dispatch record. */
+  conditionBefore: ItemCondition | null;
+  conditionAfter: ItemCondition | null;
+  /** What the dispatch said was already wrong with it — not chargeable damage. */
+  dispatchCondition: ItemCondition | null;
+  dispatchNote: string | null;
+  estimatedCostPaise: number;
+  actualCostPaise: number | null;
+  /** Missing reports only: what went out, and what came back. */
+  expectedQty: number | null;
+  returnedQty: number | null;
+  responsibleParty: ResponsibleParty;
+  resolution: string | null;
+  repairStatus: RepairStatus;
+  repairedAt: string | null;
+  status: ReportStatus;
+  /** The `booking_charges` row this report raised, if the vendor asked for one. */
+  chargeId: string | null;
+  /** What the return counted on this line — the ceiling every report on it shares. */
+  countedDamaged: number;
+  countedMissing: number;
+  dispatchedQty: number;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+  customerName?: string;
+  vendorName?: string;
+  /** Present on a single report, not on a list. */
+  evidence?: DamageEvidence[];
+  history?: DamageEvent[];
+}
+
+export interface DamageReportPage {
+  items: DamageReport[];
+  hasMore: boolean;
+  total: number;
+}
+
+// ---------------------------------------------------------------- Phase F: the vendor's finances
+
+/** What a vendor may file a cost under; mirrored by a CHECK constraint on `vendor_expenses`. */
+export type ExpenseCategory =
+  | 'staff' | 'delivery' | 'transport' | 'fuel' | 'rent' | 'utilities' | 'purchase'
+  | 'repair' | 'maintenance' | 'marketing' | 'food' | 'packaging' | 'tax' | 'other';
+
+/**
+ * Costs the vendor cannot type in: they are derived from rows that already exist (the commission on
+ * their bookings, Phase E repairs they paid for, promotion they bought), so the app shows them in
+ * the breakdown but never offers to edit them.
+ */
+export type DerivedExpenseCategory = 'commission' | 'damage_repair' | 'promotion';
+
+export type PaymentMethod = 'cash' | 'upi' | 'bank' | 'card' | 'other';
+
+export interface VendorExpense {
+  id: string;
+  category: ExpenseCategory;
+  amountPaise: number;
+  /** The day the money left, which is what the P&L is keyed on — not when the row was created. */
+  spentOn: string;
+  payee: string | null;
+  note: string | null;
+  paymentMethod: PaymentMethod;
+  /** Set when the cost belongs to one job rather than to the business as a whole. */
+  bookingId: string | null;
+  receiptPhotoId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VendorExpensePage {
+  items: VendorExpense[];
+  total: number;
+  totalPaise: number;
+  page: number;
+  pageSize: number;
+}
+
+/** One row of the daily / weekly / monthly series, on whichever grain asked for it. */
+export interface FinancePeriod {
+  bookings: number;
+  /** Value of the work done in the period, net of GST and refunds. Accrual. */
+  bookedPaise: number;
+  /** Money that actually arrived in the period, less what went back out. Cash. */
+  collectedPaise: number;
+  expensesPaise: number;
+  profitPaise: number;
+}
+
+/**
+ * A vendor's profit and loss over a date range (`GET /v1/partner/finance/summary`).
+ *
+ * **Two bases, never mixed inside one number.**
+ *  - `booked` — the value of work done, dated by the event day, the same way `/v1/partner/earnings`
+ *    is and deliberately not the way `/v1/partner/analytics` is (that keys on the day a booking was
+ *    taken, because it measures a sales funnel).
+ *  - `collected` — money that actually arrived, dated by the day it arrived. A payment that is
+ *    `created` or `failed` is in none of these figures.
+ *
+ * Spending is dated by the day it left.
+ */
+export interface FinanceSummary {
+  from: string;
+  to: string;
+  days: number;
+  basis: 'event_day';
+
+  /** What was booked, whether or not every rupee of it has arrived. */
+  booked: {
+    bookings: number;
+    confirmed: number;
+    completed: number;
+    cancelled: number;
+    grossValuePaise: number;
+    /** What cancelled, rejected and expired bookings would have been worth. Never income. */
+    cancelledValuePaise: number;
+    taxPaise: number;
+    depositPaise: number;
+  };
+
+  /** Money that actually moved, on the day it moved. */
+  collected: {
+    onlinePaise: number;
+    cashPaise: number;
+    /** EventSeva's share of a captured advance: the customer paid less, the vendor did not. */
+    couponFundedPaise: number;
+    capturedPaise: number;
+    refundedPaise: number;
+    /** Queued or being sent — out of the vendor's hands, not yet out of the customer's. */
+    refundsPendingPaise: number;
+    netCollectedPaise: number;
+    /**
+     * Deposit money that moved in this window: captured, less the deposit returns sent in it.
+     * Refundable and in no revenue figure. A window figure, not a running balance — the standing
+     * total being held is `held.depositsPaise`.
+     */
+    depositsHeldPaise: number;
+  };
+
+  income: {
+    bookings: number;
+    /** The price without the GST on it: tax is collected for the government, never earned. */
+    serviceRevenuePaise: number;
+    /** Charges after the job that somebody actually agreed to. A proposed one is not income. */
+    extraChargesPaise: number;
+    refundsPaise: number;
+    netRevenuePaise: number;
+  };
+  expenses: {
+    commissionPaise: number;
+    repairPaise: number;
+    promotionPaise: number;
+    /** Everything the vendor typed in themselves. */
+    recordedPaise: number;
+    totalPaise: number;
+    /** Adds up to `totalPaise`; `derived` costs cannot be edited. Biggest first. */
+    byCategory: Array<{ category: ExpenseCategory | DerivedExpenseCategory; amountPaise: number; count: number; derived: boolean }>;
+  };
+  /** The metrics side by side, each on the basis its name says. */
+  profit: {
+    grossBookingValuePaise: number;
+    /** What the gateway and the cash box actually took in this window. */
+    capturedRevenuePaise: number;
+    refundsPaise: number;
+    /** Owed by EventSeva right now — not a window figure, and not yet in the bank. */
+    vendorPayablePaise: number;
+    commissionPaise: number;
+    businessExpensesPaise: number;
+    /** Booked revenue less every cost of the window. */
+    estimatedOperatingProfitPaise: number;
+    netProfitPaise: number;
+    /** Profit as a share of what came in; `null` when there was nothing to divide by. */
+    marginPercent: number | null;
+  };
+  /** Money in the vendor's hands that is not theirs, kept out of revenue and profit entirely. */
+  held: { taxCollectedPaise: number; depositsPaise: number };
+  series: {
+    daily: Array<FinancePeriod & { day: string }>;
+    weekly: Array<FinancePeriod & { period: string }>;
+    monthly: Array<FinancePeriod & { period: string }>;
+  };
+  monthly: Array<{ month: string; revenuePaise: number; expensesPaise: number; profitPaise: number }>;
+}
+
+/** Which ledger a line came from, and therefore what it means. */
+export type TransactionKind =
+  | 'payment' | 'cash' | 'refund' | 'payout' | 'charge' | 'commission' | 'expense' | 'promotion';
+
+/** One line of the financial history (`GET /v1/partner/finance/transactions`). */
+export interface FinanceTransaction {
+  at: string;
+  kind: TransactionKind;
+  direction: 'in' | 'out';
+  amountPaise: number;
+  bookingId: string | null;
+  /** The payment type, cash kind, refund reason, charge kind or expense category. */
+  detail: string | null;
+  /** A gateway id where there is one. */
+  reference: string | null;
+  status: string;
+}
+
+export interface FinanceTransactionPage {
+  items: FinanceTransaction[];
+  total: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+}
+
+/**
+ * The books checked against themselves (`GET /v1/partner/finance/reconciliation`). Read-only:
+ * every check is phrased so that zero is the right answer, and nothing here settles what it finds.
+ */
+export interface FinanceReconciliation {
+  ok: boolean;
+  checkedAt: string;
+  checks: Array<{ check: string; description: string; ok: boolean; count: number; sample: string[] }>;
+}
+
+/** One write to the expense book. Append-only, and it outlives the row it describes. */
+export interface ExpenseEvent {
+  id: number;
+  expenseId: string;
+  event: 'recorded' | 'changed' | 'removed';
+  actorId: string | null;
+  data: Record<string, unknown>;
+  createdAt: string;
+}
+
+/**
+ * How a customer's unpaid balance is collected, which decides whether it can be known to be unpaid:
+ *  - `balance_due` — payable in the app, so `payments` knows when it is settled;
+ *  - `cash` — recorded by the vendor as receipts;
+ *  - `collect_at_event` — a slot booking's balance, handed over on the day and recorded nowhere;
+ *    shown while the booking is live and dropped once it completes.
+ */
+export type ReceivableKind = 'balance_due' | 'cash' | 'collect_at_event';
+
+/** Money owed in both directions, right now (`GET /v1/partner/finance/receivables`). */
+export interface FinanceReceivables {
+  payouts: {
+    totalPaise: number;
+    scheduledPaise: number;
+    processingPaise: number;
+    /** Held or failed: these need somebody to look at them. */
+    heldPaise: number;
+    failedPaise: number;
+    count: number;
+    nextReleaseAt: string | null;
+  };
+  fromCustomers: {
+    totalPaise: number;
+    count: number;
+    items: Array<{
+      id: string;
+      day: string;
+      payMode: 'online' | 'cash';
+      status: BookingStatus;
+      eventTitle: string;
+      itemTitle: string | null;
+      kind: ReceivableKind;
+      outstandingPaise: number;
+    }>;
+  };
+  /** Owed *by* the vendor: commission on cash bookings, taken from their next payouts. */
+  commissionDue: { amountPaise: number; count: number };
+  /** Claimed from a customer but not agreed — neither income nor a receivable. */
+  unagreedCharges: { amountPaise: number; count: number };
+  refundsInFlight: { amountPaise: number; count: number };
 }
