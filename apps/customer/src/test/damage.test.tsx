@@ -8,12 +8,18 @@ import { screen, waitFor, within } from '@testing-library/react-native';
 import type { DamageReport } from '@eventseva/app-shared';
 import BookingScreen from '../app/booking/[id]';
 import { api } from '../lib/api';
+import { LicencePhotoError, pickAndUploadAnswerPhoto } from '../lib/licencePhoto';
 import { booking, inDays } from './fixtures';
 import { renderApp } from './render';
 
 jest.mock('../lib/api', () => require('./mockApi').mockApiModule());
 jest.mock('../lib/session', () => ({ useSession: () => ({}), useMe: () => ({ data: { id: 'u1', name: 'Sunita' } }) }));
+jest.mock('../lib/licencePhoto', () => {
+  const actual = jest.requireActual('../lib/licencePhoto');
+  return { ...actual, pickAndUploadAnswerPhoto: jest.fn() };
+});
 
+const pick = pickAndUploadAnswerPhoto as jest.Mock;
 const mockedApi = api as unknown as Record<string, jest.Mock>;
 const Stub = () => null;
 
@@ -115,6 +121,48 @@ describe('a damage claim, as the customer sees it', () => {
       expect(mockedApi.answerDamageReport).toHaveBeenCalledWith('b1', 'dr1', 'respond', {
         decision: 'dispute', note: 'They were cracked when they arrived.',
       }),
+    );
+  });
+
+  /**
+   * A statement with no picture is the weaker half of an argument about a broken chair. The photo
+   * goes to the customer's own private folder and the API checks Cloudinary's signature, so what
+   * the screen sends is the signed reply and nothing of its own.
+   */
+  it('attaches the customer’s own photo to their account of it', async () => {
+    await show([report()]);
+    pick.mockResolvedValue({ publicId: 'customers/u1/answers/abc', version: 17, signature: 'f'.repeat(40), format: 'jpg' });
+    mockedApi.answerDamageReport.mockResolvedValue(report());
+
+    const { userEvent } = require('@testing-library/react-native');
+    const user = userEvent.setup();
+    await user.press(await screen.findByTestId('damage-reply-dr1'));
+    await user.press(await screen.findByTestId('damage-photo-dr1'));
+    expect(await screen.findByTestId('damage-photos-dr1')).toHaveTextContent(/1 photo attached/);
+
+    await user.press(screen.getByTestId('damage-evidence-dr1'));
+    await waitFor(() =>
+      expect(mockedApi.answerDamageReport).toHaveBeenCalledWith('b1', 'dr1', 'evidence', {
+        photos: [{ publicId: 'customers/u1/answers/abc', version: 17, signature: 'f'.repeat(40) }],
+      }),
+    );
+  });
+
+  it('says so when the photo is too large to upload, and keeps the written account', async () => {
+    await show([report()]);
+    pick.mockRejectedValue(new LicencePhotoError('FILE_TOO_BIG'));
+
+    const { userEvent } = require('@testing-library/react-native');
+    const user = userEvent.setup();
+    await user.press(await screen.findByTestId('damage-reply-dr1'));
+    await user.type(await screen.findByTestId('damage-note-dr1'), 'The box was already open.');
+    await user.press(screen.getByTestId('damage-photo-dr1'));
+
+    expect(await screen.findByTestId('damage-photo-problem-dr1')).toHaveTextContent(/too large/);
+    // The failed upload must not take the customer's words with it.
+    await user.press(screen.getByTestId('damage-evidence-dr1'));
+    await waitFor(() =>
+      expect(mockedApi.answerDamageReport).toHaveBeenCalledWith('b1', 'dr1', 'evidence', { note: 'The box was already open.' }),
     );
   });
 

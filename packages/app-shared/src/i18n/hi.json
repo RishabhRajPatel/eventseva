@@ -1547,6 +1547,12 @@
       "accept": "दर्ज हो गया - आपने माना",
       "dispute": "दर्ज हो गया - आपने आपत्ति की",
       "evidence": "आपकी बात जुड़ गई"
-    }
+    },
+    "photoAttach": "फ़ोटो लगाएँ",
+    "photoAddAnother": "एक और फ़ोटो लगाएँ",
+    "photosAttached_one": "{{count}} फ़ोटो लगी",
+    "photosAttached_other": "{{count}} फ़ोटो लगीं",
+    "photoTooBig": "यह फ़ोटो बहुत बड़ी है। छोटी फ़ोटो चुनें।",
+    "photoFailed": "फ़ोटो अपलोड नहीं हो सकी। कनेक्शन जाँचकर फिर कोशिश करें।"
   }
 }

@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { formatDateTime, type Booking, type DamageReport } from '@eventseva/app-shared';
 import { api } from '../lib/api';
 import { errorText } from '../lib/errors';
+import { LicencePhotoError, pickAndUploadAnswerPhoto } from '../lib/licencePhoto';
 import { type StatusTone } from '../lib/booking';
 import { c, space } from '../lib/theme';
 import { useLanguage } from '../hooks/useLanguage';
@@ -21,6 +22,16 @@ import { TextField } from './Form';
 import { useToast } from './Toast';
 
 export const damageKey = (bookingId: string) => ['damage', bookingId] as const;
+
+/** `MAX_PHOTOS` in DamageService — one piece of evidence carries at most ten. */
+const MAX_PHOTOS = 10;
+
+/** Cloudinary's signed reply, in the shape the API's `SignedPhotoDto` expects. */
+interface SignedPhoto {
+  publicId: string;
+  version: number;
+  signature: string;
+}
 
 const TONE: Record<DamageReport['status'], StatusTone> = {
   open: 'peach',
@@ -66,6 +77,17 @@ function ReportRow({ booking, report: r }: { booking: Booking; report: DamageRep
   const toast = useToast();
   const [note, setNote] = useState('');
   const [open, setOpen] = useState(false);
+  /**
+   * The customer's own photos, uploaded before the report is told about them.
+   *
+   * They go to the customer's own private folder, and the signature Cloudinary returns is what the
+   * API checks — so a customer can only ever attach a file they uploaded themselves. Until now they
+   * could write a statement and not show anything, which in an argument about a broken chair is the
+   * half that matters least.
+   */
+  const [photos, setPhotos] = useState<SignedPhoto[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  const [photoProblem, setPhotoProblem] = useState<string | null>(null);
 
   const act = useMutation({
     mutationFn: ({ path, body }: { path: string; body: object; message: string }) =>
@@ -74,10 +96,32 @@ function ReportRow({ booking, report: r }: { booking: Booking; report: DamageRep
       void qc.invalidateQueries({ queryKey: damageKey(booking.id) });
       toast.success(v.message);
       setNote('');
+      setPhotos([]);
+      setPhotoProblem(null);
       setOpen(false);
     },
     onError: (e) => toast.error(errorText(t, e)),
   });
+
+  async function attach() {
+    if (attaching) return;
+    setPhotoProblem(null);
+    setAttaching(true);
+    try {
+      const photo = await pickAndUploadAnswerPhoto();
+      // The API takes at most ten on one piece of evidence; stop at the same number rather than
+      // uploading a file the server is going to refuse.
+      if (photo) setPhotos((p) => (p.length >= MAX_PHOTOS ? p : [...p, { publicId: photo.publicId, version: photo.version, signature: photo.signature }]));
+    } catch (e) {
+      setPhotoProblem(e instanceof LicencePhotoError && e.code === 'FILE_TOO_BIG' ? t('damage.photoTooBig') : t('damage.photoFailed'));
+    } finally {
+      setAttaching(false);
+    }
+  }
+
+  /** A statement, a photo, or both — the API refuses evidence that is neither. */
+  const hasEvidence = note.trim().length > 0 || photos.length > 0;
+  const evidenceBody = () => ({ ...(note.trim() ? { note: note.trim() } : {}), ...(photos.length ? { photos } : {}) });
 
   /** Only a live report takes an answer; a closed one is history. */
   const answerable = !['resolved', 'withdrawn'].includes(r.status);
@@ -154,12 +198,30 @@ function ReportRow({ booking, report: r }: { booking: Booking; report: DamageRep
               label={t('damage.dispute')}
               onPress={() => act.mutate({ path: 'respond', body: { decision: 'dispute', note: note.trim() || undefined }, message: t('damage.done.dispute') })}
             />
+            {photos.length ? (
+              <AppText size="sm" style={styles.muted} testID={`damage-photos-${r.id}`}>
+                {t('damage.photosAttached', { count: photos.length })}
+              </AppText>
+            ) : null}
+            {photoProblem ? (
+              <View testID={`damage-photo-problem-${r.id}`}>
+                <Notice tone="peach"><AppText size="sm">{photoProblem}</AppText></Notice>
+              </View>
+            ) : null}
+            <Button
+              testID={`damage-photo-${r.id}`}
+              variant="outline"
+              icon="camera"
+              label={photos.length ? t('damage.photoAddAnother') : t('damage.photoAttach')}
+              disabled={attaching || photos.length >= MAX_PHOTOS}
+              onPress={attach}
+            />
             <Button
               testID={`damage-evidence-${r.id}`}
               variant="outline"
               label={t('damage.addMyAccount')}
-              disabled={note.trim().length < 1}
-              onPress={() => act.mutate({ path: 'evidence', body: { note: note.trim() }, message: t('damage.done.evidence') })}
+              disabled={!hasEvidence}
+              onPress={() => act.mutate({ path: 'evidence', body: evidenceBody(), message: t('damage.done.evidence') })}
             />
           </View>
         ) : (

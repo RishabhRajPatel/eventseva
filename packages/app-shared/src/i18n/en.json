@@ -1547,6 +1547,12 @@
       "accept": "Recorded — you accepted it",
       "dispute": "Recorded — you disputed it",
       "evidence": "Your account was added"
-    }
+    },
+    "photoAttach": "Attach a photo",
+    "photoAddAnother": "Attach another photo",
+    "photosAttached_one": "{{count}} photo attached",
+    "photosAttached_other": "{{count}} photos attached",
+    "photoTooBig": "That photo is too large. Try a smaller one.",
+    "photoFailed": "The photo could not be uploaded. Check your connection and try again."
   }
 }
