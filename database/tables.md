@@ -786,6 +786,7 @@ Extra charges after the service (km, hours, late return, damage …): proposed b
 | `decision_note` | text |  |  |  |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `decided_at` | timestamp with time zone |  |  |  |
+| `booking_line_id` | uuid |  |  | → [booking_lines](#booking_lines).id; The booking line this charge is for. NULL on rows written before 2026-12-13, which no reconciliation counts. |
 
 <details><summary>Rules and indexes</summary>
 
@@ -794,6 +795,7 @@ Extra charges after the service (km, hours, late return, damage …): proposed b
 - Check: `CHECK ((status = ANY (ARRAY['proposed'::text, 'accepted'::text, 'disputed'::text, 'waived'::text, 'resolved'::text])))`
 - Index: `CREATE INDEX ON booking_charges USING btree (booking_id) WHERE (status = ANY (ARRAY['accepted'::text, 'resolved'::text]))`
 - Index: `CREATE INDEX ON booking_charges USING btree (booking_id)`
+- Index: `CREATE INDEX ON booking_charges USING btree (booking_line_id) WHERE (booking_line_id IS NOT NULL)`
 
 </details>
 

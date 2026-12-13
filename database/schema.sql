@@ -548,6 +548,7 @@ CREATE TABLE public.booking_charges (
     decision_note text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     decided_at timestamp with time zone,
+    booking_line_id uuid,
     CONSTRAINT booking_charges_amount_paise_check CHECK ((amount_paise > 0)),
     CONSTRAINT booking_charges_kind_check CHECK ((kind = ANY (ARRAY['extra_km'::text, 'extra_hours'::text, 'late_return'::text, 'waiting'::text, 'toll'::text, 'parking'::text, 'fuel'::text, 'damage'::text, 'missing'::text, 'cleaning'::text, 'extension'::text, 'guest_change'::text, 'other'::text]))),
     CONSTRAINT booking_charges_status_check CHECK ((status = ANY (ARRAY['proposed'::text, 'accepted'::text, 'disputed'::text, 'waived'::text, 'resolved'::text])))
@@ -558,6 +559,12 @@ CREATE TABLE public.booking_charges (
 --
 
 COMMENT ON TABLE public.booking_charges IS 'Extra charges after the service (km, hours, late return, damage …): proposed by the vendor, accepted or disputed by the customer, decided by an admin in a dispute';
+
+--
+-- Name: COLUMN booking_charges.booking_line_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.booking_charges.booking_line_id IS 'The booking line this charge is for. NULL on rows written before 2026-12-13, which no reconciliation counts.';
 
 --
 -- Name: booking_events; Type: TABLE; Schema: public; Owner: -
@@ -4505,6 +4512,12 @@ CREATE INDEX booking_charges_agreed_idx ON public.booking_charges USING btree (b
 CREATE INDEX booking_charges_booking_idx ON public.booking_charges USING btree (booking_id);
 
 --
+-- Name: booking_charges_line_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX booking_charges_line_idx ON public.booking_charges USING btree (booking_line_id) WHERE (booking_line_id IS NOT NULL);
+
+--
 -- Name: booking_events_booking_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5500,6 +5513,13 @@ ALTER TABLE ONLY public.booking_changes
 
 ALTER TABLE ONLY public.booking_charges
     ADD CONSTRAINT booking_charges_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES public.bookings(id);
+
+--
+-- Name: booking_charges booking_charges_booking_line_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.booking_charges
+    ADD CONSTRAINT booking_charges_booking_line_id_fkey FOREIGN KEY (booking_line_id) REFERENCES public.booking_lines(id) ON DELETE SET NULL;
 
 --
 -- Name: booking_charges booking_charges_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
