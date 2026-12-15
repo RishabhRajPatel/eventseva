@@ -748,6 +748,41 @@ there has not been any — they are a documented starting point and the panel sa
 announcements are stored but nothing dispatches them; a person presses send. "Delivered" means the
 push left this server. And the panel still has no browser-level test.
 
+## 4K. The rental model itself, audited on 2026-12-15 against a brief that said it was wrong
+
+A correction arrived stating that EventSeva's inventory had to follow rental logic rather than
+replacement logic: hold stock for the exact period, free it after a verified return, never reduce
+the yard by renting, never allow a stock change without a reason. The audit it asked for found
+**the model already in place and already correct**, and this section records the evidence so the
+question does not have to be re-opened from the reports alone.
+
+| What the correction asked for | Where it already was |
+| --- | --- |
+| Reserve for the exact booking period | `capacity_holds.period` is a `tstzrange`. A four-hour hire holds stock for four hours, never a rounded day |
+| Pickup and return windows | `occupyFrom`/`occupyUntil` widen that interval by the vendor's `setupMin`, `dismantleMin` and `bufferAfterMin` — four hours after a rental by default |
+| Never oversell under concurrency | `pg_advisory_xact_lock` per pool, the pool re-counted **under** the lock, then inserted. Three simultaneous requests for the last 60 chairs return 201/409/409 |
+| Release on cancellation and expiry | `releaseAll`, plus `expires_at` — a hold is not trusted past its deadline even before the sweep marks it |
+| A late return must block the next booking | `until_returned` keeps a dispatched hold blocking *past* the end of its period, until the return is verified |
+| Never permanently reduce stock by renting | A pool's size is `total_qty - repair_qty`, and `repair_qty` is the generated sum of `damaged_qty + maintenance_qty`. Renting moves units between buckets; it never touches `total_qty` |
+| Damaged out of the pool until repaired | `verifyReturn` moves them to `damaged_qty`; `DamageService.setRepair` moves them back through `StockService` in the same transaction |
+| No arbitrary stock change without a reason | A recount or a write-off with no note is a 400 naming the `note` field, and every change leaves an append-only ledger row |
+
+**What was genuinely missing: an hourly rate.** `rent_per` was `booking | day` and the handler
+computed `days = max(1, ceil(hours / 24))`, so a four-hour hire was *held* for four hours and
+*charged* for a whole day. That is a pricing defect and not an availability one, and no amount of
+work on the reservation engine would have fixed it. Closed by
+`20261214000001_hourly_rent.sql`: `rent_per` gains `'hour'`, with `min_hours`/`max_hours` the
+database refuses to carry on any other kind of item.
+
+**Verified by `rental-duration.spec.ts` (19/19 PASS)** — the whole matrix in one file: four hours
+priced by the hour and the same four hours priced by the day; one, two and three days; a part day
+counted as a day; an hourly item's shortest and longest hire; morning and evening hires sharing
+one set of chairs; an overlap refused with the number left; cancellation returning stock; three
+simultaneous requests; a late return blocking the next booking until it is checked in; and full,
+partial, damaged and missing returns, each ending by reading the yard back from the database.
+**Eighteen of the nineteen pass against the engine exactly as it already was**; only the hourly
+pricing test needed new code.
+
 ## 5. Where the journey stopped before Phase 1, and why it was not a bug
 
 The end-to-end flow — book, accept, pay, hand over — needs an **approved** vendor. Approval is

@@ -293,3 +293,49 @@ Phase H:  city service COVERAGE IS CONFIGURED BUT NOT ENFORCED — an admin can 
 
 Across all eight: NOT RUN ON A DEVICE. No APK exists for either app, so every frontend verdict
 is from component tests against the real API surface with the network mocked.
+
+
+2026-12-13 … 2026-12-15 — COMMITTING THE BACKLOG, CLOSING PHASE E, AND THE RENTAL AUDIT
+---------------------------------------------------------------------------------------
+P0. 195 uncommitted files committed in six layered groups (migrations + shared package,
+    backend, admin, partner, customer, reports). No secrets, no APKs, no android/ or .env
+    staged. Backup branch: backup/pre-completion-2026-12-13.
+
+Phase E, closed.
+  * The two charge paths are reconciled. booking_charges gains booking_line_id
+    (20261213000001_charge_lines.sql), because "has this line already been billed?" could
+    previously only be answered by parsing an English description. A damage report's charge
+    now supersedes the counted return's for that line; one the customer has already answered
+    is refused (ALREADY_CHARGED) rather than quietly rewritten. Re-counting a return no
+    longer DELETEs a report's charge — charge_id is ON DELETE SET NULL, so the report used to
+    lose its money with nothing in its history saying so.
+  * under_review is set at last: an admin takes a report up, or is taken to have done so by
+    writing on it. The queue could not previously tell an unread report from one being worked.
+  * THE ESCALATION QUEUE'S API HAD NEVER BEEN REACHABLE. AdminDamageController was the only
+    admin controller stacking AuthGuard (a customer/partner token) in front of AdminGuard, so
+    every admin got a 401 before the role guard ran. The service had tests; no test had ever
+    called the routes over HTTP with an admin token. Nine new ones do.
+  * The admin escalation screen is built — queue, filters, evidence photos actually rendered
+    rather than listed as Cloudinary ids, and a decide form that says what each answer does to
+    the charge before it is pressed.
+  * A customer can attach their own photos to their account of a report, not just words.
+
+Phase H: city service coverage is enforced. GET /v1/categories?cityId= filters by it, and
+    vendor registration/edit refuses a category the city is not open for (CATEGORY_NOT_IN_CITY).
+    A city with no rows is still open for everything, so no existing deployment narrows by
+    accident, and a coverage change does not evict vendors already approved — it governs new
+    business, which is what the admin pressing the button meant.
+
+THE RENTAL MODEL, audited against a brief that said it was replacement-based. It is not, and
+    FEATURE_AUDIT.md 4K records the evidence line by line: tstzrange holds, setup/dismantle/
+    buffer windows, until_returned for late returns, advisory-locked pools re-counted under the
+    lock, total_qty untouched by renting, damaged held out until mended, every correction
+    needing a reason. One real gap: there was no hourly rate, so a four-hour hire was held for
+    four hours and charged for a day. 20261214000001_hourly_rent.sql adds rent_per = 'hour'
+    with its own min_hours/max_hours, and rental-duration.spec.ts states the whole matrix —
+    19 tests, 18 of which pass against the engine exactly as it already was.
+
+STILL OPEN, unchanged by any of this: no APK has been rebuilt since Phase C (the two debug
+    APKs on disk date from 19 and 20 November), the panel has still never been opened in a
+    browser against a real server, and scheduled announcements are still stored and never
+    dispatched.

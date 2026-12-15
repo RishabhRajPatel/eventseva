@@ -70,10 +70,10 @@ require reading eight reports.
 
 | Phase | What is missing |
 | --- | --- |
-| **E** | **No admin screen for the escalation queue** — the routes exist and are tested, the panel does not. The largest single gap in the product. Evidence photos are recorded and listed but not displayed; `under_review` is a status nothing sets; and a counted return still raises its own damage charge, so two charge paths remain unreconciled |
+| **E** | ~~No admin screen for the escalation queue~~ **closed 2026-12-13.** The queue, the evidence photos and the decision form are built; `under_review` is now set by taking a report up or writing on it; and the two charge paths are reconciled — a report's charge supersedes the counted return's for that line, and one the customer has already answered is refused rather than rewritten. Building it found that the queue's API had **never been reachable**: the controller stacked the customer/partner `AuthGuard` in front of `AdminGuard`, so every admin token got a 401 before the role guard ran. Remaining: a customer can now attach photos, but nothing displays *their* photos back to the vendor in the Partner app |
 | **F** | CSV export goes through the OS share sheet rather than to storage (the app asks for no file permission); no recurring expenses; `vendor_expenses.booking_id` is recorded and indexed but nothing reads it back for per-booking profitability |
 | **G** | Deciding a dispute does not move money by itself — somebody still raises the refund; no scheduled or bulk commission changes; a flat commission larger than the booking is capped silently rather than refused at publish time |
-| **H** | Fraud thresholds are a documented starting point, never tuned against real fraud; **city service coverage is configured and audited but nothing reads it back yet** (no rows means every category, so an unconfigured city behaves exactly as before — the risk is a record of intent being mistaken for a rule); scheduled announcements are stored but nothing dispatches them — a person presses send; "delivered" means the push left the server, which is all this system can observe |
+| **H** | Fraud thresholds are a documented starting point, never tuned against real fraud; ~~city service coverage is configured but nothing reads it back~~ **closed 2026-12-14** — `GET /v1/categories?cityId=` filters by it and vendor registration refuses a category the city is not open for (`CATEGORY_NOT_IN_CITY`); a city with no rows is still open for everything, and existing vendors are deliberately not evicted by a later change; scheduled announcements are stored but nothing dispatches them — a person presses send; "delivered" means the push left the server, which is all this system can observe |
 | **All** | The panel has no browser-level test. Neither app has run on a device |
 
 ---
@@ -88,8 +88,8 @@ In order, because each depends on the last.
 2. **Take one real payment of ₹1** against live keys, confirm the webhook, then refund it — the
    whole reason the payment path is provider-independent is so this is a configuration change rather
    than a rewrite.
-3. **Build the Phase E escalation screen**, or decide explicitly that damage escalations will be
-   handled by hand and write that down where support will see it.
+3. ~~Build the Phase E escalation screen~~ — **done 2026-12-13.** What is left of it is the same
+   thing as everything else on this list: nobody has opened it in a browser against a real server.
 4. **Create real admin accounts** and have somebody other than the developer approve one vendor end
    to end.
 5. **Watch the fraud queue for a month without acting on it**, then tune the thresholds. They are
