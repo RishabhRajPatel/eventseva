@@ -13,7 +13,7 @@ import { CloudinaryService } from '../media/cloudinary.service';
 
 export const ITEM_QUALITIES = ['basic', 'standard', 'premium', 'custom'] as const;
 export const ITEM_CONDITIONS = ['new', 'good', 'used', 'needs_repair'] as const;
-export const RENT_PER = ['booking', 'day'] as const;
+export const RENT_PER = ['booking', 'day', 'hour'] as const;
 /** Units offered in the app; vendors may type their own. */
 export const ITEM_UNITS = ['piece', 'set', 'pair', 'dozen'] as const;
 export const MAX_ITEMS = 2000;
@@ -44,6 +44,9 @@ export interface ItemInput {
   maxQty?: number | null;
   minDays?: number;
   maxDays?: number | null;
+  /** Only meaningful when `rentPer` is 'hour'; the database refuses them on any other item. */
+  minHours?: number | null;
+  maxHours?: number | null;
   quality?: (typeof ITEM_QUALITIES)[number];
   qualityLabel?: string | null;
   condition?: (typeof ITEM_CONDITIONS)[number];
@@ -111,7 +114,8 @@ const ITEM_COLUMNS = `i.id, i.name, i.description, i.category_id AS "categoryId"
   i.unit, i.rent_paise AS "rentPaise", i.rent_per AS "rentPer", i.total_qty AS "totalQty", i.repair_qty AS "repairQty",
   i.damaged_qty AS "damagedQty", i.maintenance_qty AS "maintenanceQty",
   i.deposit_paise AS "depositPaise", i.damage_paise AS "damagePaise", COALESCE(NULLIF(i.missing_paise, 0), i.damage_paise) AS "missingPaise",
-  i.min_qty AS "minQty", i.max_qty AS "maxQty", i.min_days AS "minDays", i.max_days AS "maxDays", i.quality, i.quality_label AS "qualityLabel",
+  i.min_qty AS "minQty", i.max_qty AS "maxQty", i.min_days AS "minDays", i.max_days AS "maxDays",
+  i.min_hours AS "minHours", i.max_hours AS "maxHours", i.quality, i.quality_label AS "qualityLabel",
   i.condition, i.attributes, i.is_active AS "isActive", i.updated_at AS "updatedAt",
   COALESCE((SELECT json_agg(json_build_object('id', m.id, 'publicId', m.public_id, 'width', m.width, 'height', m.height, 'blurhash', m.blurhash,
       'status', m.status) ORDER BY m.sort_order, m.created_at) FROM media m WHERE m.inventory_item_id = i.id AND m.status %PHOTO%), '[]') AS photos`;
@@ -228,6 +232,14 @@ export class InventoryService {
     }
     if (merged.maxQty != null && merged.maxQty < merged.minQty) throw bad('VALIDATION', 'The most per booking must be at least the least per booking.', { field: 'maxQty' });
     if (merged.maxDays != null && merged.maxDays < merged.minDays) throw bad('VALIDATION', 'The longest rental must be at least the shortest.', { field: 'maxDays' });
+    // Hour limits belong to an hourly rate and to nothing else. The database refuses the pair too;
+    // this is the same refusal in the vendor's words, pointing at the field they got wrong.
+    if (merged.rentPer !== 'hour' && (merged.minHours != null || merged.maxHours != null)) {
+      throw bad('VALIDATION', 'Hour limits only apply when the item is priced per hour.', { field: 'minHours' });
+    }
+    if (merged.maxHours != null && merged.maxHours < (merged.minHours ?? 1)) {
+      throw bad('VALIDATION', 'The longest hire must be at least the shortest.', { field: 'maxHours' });
+    }
     if (merged.quality === 'custom' && !merged.qualityLabel?.trim()) throw bad('VALIDATION', 'Name your quality grade.', { field: 'qualityLabel' });
     for (const k of ['rentPaise', 'depositPaise', 'damagePaise', 'missingPaise'] as const) {
       const v = merged[k];
@@ -261,11 +273,13 @@ export class InventoryService {
         row = await this.db.one<{ id: string }>(
           client,
           `INSERT INTO inventory_items (vendor_id, name, description, category_id, unit, rent_paise, rent_per, total_qty, damaged_qty, maintenance_qty, deposit_paise,
-                                        damage_paise, missing_paise, min_qty, max_qty, min_days, max_days, quality, quality_label, condition, attributes, is_active)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING id`,
+                                        damage_paise, missing_paise, min_qty, max_qty, min_days, max_days, min_hours, max_hours,
+                                        quality, quality_label, condition, attributes, is_active)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24) RETURNING id`,
           [vendorId, body.name.trim(), body.description?.trim() || null, body.categoryId, (body.unit ?? 'piece').trim().toLowerCase(), body.rentPaise,
             body.rentPer ?? 'booking', body.totalQty, merged.damagedQty, merged.maintenanceQty, body.depositPaise ?? 0, body.damagePaise ?? 0, body.missingPaise ?? 0,
-            merged.minQty, body.maxQty ?? null, merged.minDays, body.maxDays ?? null, merged.quality, merged.quality === 'custom' ? body.qualityLabel!.trim() : null,
+            merged.minQty, body.maxQty ?? null, merged.minDays, body.maxDays ?? null, body.minHours ?? null, body.maxHours ?? null,
+            merged.quality, merged.quality === 'custom' ? body.qualityLabel!.trim() : null,
             body.condition ?? 'good', body.attributes ?? {}, body.isActive ?? true],
         );
       } catch (err) {
@@ -302,7 +316,8 @@ export class InventoryService {
   async update(vendorId: string, itemId: string, body: ItemInput, actorId: string) {
     await this.db.tx(async (client) => {
       const cur = await this.db.one<ItemRow & { min_qty: number; max_qty: number | null; min_days: number; max_days: number | null; quality: (typeof ITEM_QUALITIES)[number];
-        quality_label: string | null; rent_paise: number; deposit_paise: number; damage_paise: number; missing_paise: number }>(
+        quality_label: string | null; rent_paise: number; deposit_paise: number; damage_paise: number; missing_paise: number;
+        rent_per: (typeof RENT_PER)[number]; min_hours: number | null; max_hours: number | null }>(
         client,
         'SELECT * FROM inventory_items WHERE id = $1 AND vendor_id = $2 AND deleted_at IS NULL FOR UPDATE',
         [itemId, vendorId],
@@ -317,6 +332,9 @@ export class InventoryService {
         maxQty: body.maxQty === undefined ? cur.max_qty : body.maxQty,
         minDays: body.minDays ?? cur.min_days,
         maxDays: body.maxDays === undefined ? cur.max_days : body.maxDays,
+        rentPer: body.rentPer ?? cur.rent_per,
+        minHours: body.minHours === undefined ? cur.min_hours : body.minHours,
+        maxHours: body.maxHours === undefined ? cur.max_hours : body.maxHours,
         quality: body.quality ?? cur.quality,
         qualityLabel: body.qualityLabel === undefined ? cur.quality_label : body.qualityLabel,
         rentPaise: body.rentPaise,
@@ -355,6 +373,7 @@ export class InventoryService {
               damage_paise = COALESCE($14, damage_paise),
               missing_paise = COALESCE($15, missing_paise),
               min_qty = $16, max_qty = $17, min_days = $18, max_days = $19,
+              min_hours = $26, max_hours = $27,
               quality = $20, quality_label = $21,
               condition = COALESCE($22, condition),
               attributes = COALESCE($23, attributes),
@@ -365,7 +384,7 @@ export class InventoryService {
             body.unit?.trim().toLowerCase() ?? null, body.rentPaise ?? null, body.rentPer ?? null, merged.totalQty, merged.damagedQty,
             body.depositPaise ?? null, body.damagePaise ?? null, body.missingPaise ?? null, merged.minQty, merged.maxQty, merged.minDays, merged.maxDays,
             merged.quality, merged.quality === 'custom' ? merged.qualityLabel?.trim() : null, body.condition ?? null, body.attributes ?? null, body.isActive ?? null,
-            merged.maintenanceQty],
+            merged.maintenanceQty, merged.minHours, merged.maxHours],
         );
       } catch (err) {
         if ((err as { code?: string }).code === '23505') throw bad('ITEM_EXISTS', 'You already have an item with this name.', { field: 'name' }, HttpStatus.CONFLICT);

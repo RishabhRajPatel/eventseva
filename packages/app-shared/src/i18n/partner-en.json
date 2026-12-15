@@ -1101,7 +1101,9 @@
     "damaged": "Damaged",
     "damagedHint": "Broken; not bookable",
     "maintenance": "Cleaning or servicing",
-    "maintenanceHint": "Out for a wash; not bookable"
+    "maintenanceHint": "Out for a wash; not bookable",
+    "perHour": "Per hour",
+    "pricePerHour": "{{price}} / {{unit}} / hour"
   },
   "rentalSettings": {
     "title": "Rental settings",

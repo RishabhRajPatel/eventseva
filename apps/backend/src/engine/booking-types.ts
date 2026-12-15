@@ -29,12 +29,15 @@ export interface ItemRow {
   unit: string;
   available: number;
   rent_paise: number;
-  rent_per: 'booking' | 'day';
+  rent_per: 'booking' | 'day' | 'hour';
   deposit_paise: number;
   min_qty: number;
   max_qty: number | null;
   min_days: number;
   max_days: number | null;
+  /** Only read when `rent_per = 'hour'`; NULL on every other item. */
+  min_hours: number | null;
+  max_hours: number | null;
   damage_paise: number;
   missing_paise: number;
   quality: string;
@@ -207,7 +210,12 @@ const rental: Handler = (ctx) => {
   const req = ctx.req.lines ?? [];
   if (!req.length) throw new AppError('ITEMS_REQUIRED', 'Choose the items and how many.', HttpStatus.BAD_REQUEST);
   if (new Set(req.map((l) => l.itemId)).size !== req.length) throw new AppError('VALIDATION', 'Each item once, please.', HttpStatus.BAD_REQUEST);
-  const days = Math.max(1, Math.ceil((ends.getTime() - starts.getTime()) / (24 * HOUR)));
+  // Both roundings are up, and both are at least one: a part day is a day and a part hour is an
+  // hour, because the chairs are out of the yard either way. The *hold* is the exact interval —
+  // `capacity_holds.period` — so rounding here prices the hire without ever over-reserving stock.
+  const span = ends.getTime() - starts.getTime();
+  const days = Math.max(1, Math.ceil(span / (24 * HOUR)));
+  const hours = Math.max(1, Math.ceil(span / HOUR));
   const lines: QuoteLine[] = [];
   const stock: Plan['stock'] = [];
   const needs: Need[] = [];
@@ -219,15 +227,29 @@ const rental: Handler = (ctx) => {
       throw new AppError('QUANTITY_OUT_OF_RANGE', item.max_qty !== null ? `${item.name}: ${item.min_qty} to ${item.max_qty} ${item.unit}.` : `${item.name}: at least ${item.min_qty} ${item.unit}.`,
         HttpStatus.BAD_REQUEST, { itemId: item.id, min: item.min_qty, max: item.max_qty });
     }
-    if (days < item.min_days || (item.max_days !== null && days > item.max_days)) {
+    // An hourly item is governed by its hour limits and a day-or-booking item by its day limits.
+    // Neither is converted into the other: "at least four hours" and "at least one day" are
+    // different sentences, and inferring one from the other would put words in a vendor's mouth.
+    if (item.rent_per === 'hour') {
+      const min = item.min_hours ?? 1;
+      if (hours < min || (item.max_hours !== null && hours > item.max_hours)) {
+        throw new AppError('RENTAL_HOURS_OUT_OF_RANGE',
+          item.max_hours !== null ? `${item.name} is rented for ${min} to ${item.max_hours} hours.` : `${item.name} is rented for at least ${min} hours.`,
+          HttpStatus.BAD_REQUEST, { itemId: item.id, minHours: min, maxHours: item.max_hours });
+      }
+    } else if (days < item.min_days || (item.max_days !== null && days > item.max_days)) {
       throw new AppError('RENTAL_DAYS_OUT_OF_RANGE', item.max_days !== null ? `${item.name} is rented for ${item.min_days} to ${item.max_days} days.` : `${item.name} is rented for at least ${item.min_days} days.`,
         HttpStatus.BAD_REQUEST, { itemId: item.id, minDays: item.min_days, maxDays: item.max_days });
     }
     if (item.available < l.qty) {
       throw new AppError('NOT_AVAILABLE', `Only ${Math.max(0, item.available)} ${item.unit} of ${item.name} exist.`, HttpStatus.CONFLICT, { what: item.name, itemId: item.id, available: Math.max(0, item.available), requested: l.qty });
     }
-    const unit = item.rent_per === 'day' ? item.rent_paise * days : item.rent_paise;
-    lines.push(line(`item_${item.id}`, `${item.name} × ${l.qty}${item.rent_per === 'day' ? ` × ${days} day${days > 1 ? 's' : ''}` : ''}`, l.qty, unit));
+    const spans = item.rent_per === 'day' ? days : item.rent_per === 'hour' ? hours : 1;
+    const unit = item.rent_paise * spans;
+    const per = item.rent_per === 'day' ? ` × ${days} day${days > 1 ? 's' : ''}`
+      : item.rent_per === 'hour' ? ` × ${hours} hour${hours > 1 ? 's' : ''}`
+        : '';
+    lines.push(line(`item_${item.id}`, `${item.name} × ${l.qty}${per}`, l.qty, unit));
     stock.push({ itemId: item.id, qty: l.qty, unitPaise: unit, depositPaise: item.deposit_paise });
     needs.push({ kind: 'pool', poolKey: `item:${item.id}`, qty: l.qty, total: item.available, label: item.name, recount: { of: 'item', itemId: item.id } });
     deposit += item.deposit_paise * l.qty;

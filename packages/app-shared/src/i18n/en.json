@@ -858,7 +858,8 @@
       "dispatch": "Photos when sent",
       "delivery": "Photos at delivery",
       "return": "Photos at pickup"
-    }
+    },
+    "pricePerHour": "{{price}} / {{unit}} / hour"
   },
   "engineBook": {
     "title": "Book",

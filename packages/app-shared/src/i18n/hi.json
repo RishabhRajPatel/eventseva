@@ -858,7 +858,8 @@
       "dispatch": "भेजते समय की फ़ोटो",
       "delivery": "पहुँचाते समय की फ़ोटो",
       "return": "वापस लेते समय की फ़ोटो"
-    }
+    },
+    "pricePerHour": "{{price}} / {{unit}} / घंटा"
   },
   "engineBook": {
     "title": "बुक करें",

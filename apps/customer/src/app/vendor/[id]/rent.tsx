@@ -239,7 +239,10 @@ function ItemRow({ item, qty, days, onChange }: { item: RentalItem; qty: number;
   const max = maxQty(item);
   const problem = lineProblem(item, qty, days);
   const unit = UNITS.includes(item.unit as (typeof UNITS)[number]) ? t(`rent.units.${item.unit as (typeof UNITS)[number]}`) : item.unit;
-  const price = item.rentPer === 'day' ? t('rent.pricePerDay', { price: rupees(item.rentPaise), unit }) : t('rent.pricePer', { price: rupees(item.rentPaise), unit });
+  const priceArgs = { price: rupees(item.rentPaise), unit };
+  const price = item.rentPer === 'day' ? t('rent.pricePerDay', priceArgs)
+    : item.rentPer === 'hour' ? t('rent.pricePerHour', priceArgs)
+      : t('rent.pricePer', priceArgs);
   return (
     <Card style={styles.item}>
       <VendorImage media={item.photos[0] ?? null} icon="tent" width={64} height={64} style={styles.thumb} />

@@ -2148,6 +2148,8 @@ CREATE TABLE public.inventory_items (
     damaged_qty integer DEFAULT 0 NOT NULL,
     maintenance_qty integer DEFAULT 0 NOT NULL,
     repair_qty integer GENERATED ALWAYS AS ((damaged_qty + maintenance_qty)) STORED NOT NULL,
+    min_hours integer,
+    max_hours integer,
     CONSTRAINT inventory_items_condition_check CHECK ((condition = ANY (ARRAY['new'::text, 'good'::text, 'used'::text, 'needs_repair'::text]))),
     CONSTRAINT inventory_items_damage_paise_check CHECK ((damage_paise >= 0)),
     CONSTRAINT inventory_items_damaged_qty_check CHECK ((damaged_qty >= 0)),
@@ -2155,17 +2157,21 @@ CREATE TABLE public.inventory_items (
     CONSTRAINT inventory_items_deleted_inactive CHECK (((deleted_at IS NULL) OR (NOT is_active))),
     CONSTRAINT inventory_items_deposit_paise_check CHECK ((deposit_paise >= 0)),
     CONSTRAINT inventory_items_description_check CHECK ((length(description) <= 1000)),
+    CONSTRAINT inventory_items_hours_check CHECK (((max_hours IS NULL) OR (min_hours IS NULL) OR (max_hours >= min_hours))),
+    CONSTRAINT inventory_items_hours_only_hourly CHECK (((rent_per = 'hour'::text) OR ((min_hours IS NULL) AND (max_hours IS NULL)))),
     CONSTRAINT inventory_items_maintenance_qty_check CHECK ((maintenance_qty >= 0)),
     CONSTRAINT inventory_items_max_days_check CHECK (((max_days IS NULL) OR ((max_days >= 1) AND (max_days <= 60)))),
+    CONSTRAINT inventory_items_max_hours_check CHECK (((max_hours IS NULL) OR ((max_hours >= 1) AND (max_hours <= 720)))),
     CONSTRAINT inventory_items_max_qty_check CHECK (((max_qty IS NULL) OR (max_qty >= 1))),
     CONSTRAINT inventory_items_min_days_check CHECK (((min_days >= 1) AND (min_days <= 60))),
+    CONSTRAINT inventory_items_min_hours_check CHECK (((min_hours IS NULL) OR ((min_hours >= 1) AND (min_hours <= 720)))),
     CONSTRAINT inventory_items_min_qty_check CHECK ((min_qty >= 1)),
     CONSTRAINT inventory_items_missing_paise_check CHECK ((missing_paise >= 0)),
     CONSTRAINT inventory_items_out_of_use_check CHECK (((damaged_qty + maintenance_qty) <= total_qty)),
     CONSTRAINT inventory_items_quality_check CHECK ((quality = ANY (ARRAY['basic'::text, 'standard'::text, 'premium'::text, 'custom'::text]))),
     CONSTRAINT inventory_items_quality_label_check CHECK ((length(quality_label) <= 30)),
     CONSTRAINT inventory_items_rent_paise_check CHECK ((rent_paise >= 0)),
-    CONSTRAINT inventory_items_rent_per_check CHECK ((rent_per = ANY (ARRAY['booking'::text, 'day'::text]))),
+    CONSTRAINT inventory_items_rent_per_check CHECK ((rent_per = ANY (ARRAY['booking'::text, 'day'::text, 'hour'::text]))),
     CONSTRAINT inventory_items_total_qty_check CHECK ((total_qty >= 0)),
     CONSTRAINT inventory_items_unit_check CHECK (((length(unit) >= 1) AND (length(unit) <= 20)))
 );
@@ -2175,6 +2181,12 @@ CREATE TABLE public.inventory_items (
 --
 
 COMMENT ON TABLE public.inventory_items IS 'Rental stock (plates, chairs, speakers, coolers …): how many exist, how many are in repair, price, deposit and damage charge per unit';
+
+--
+-- Name: COLUMN inventory_items.rent_per; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.inventory_items.rent_per IS 'How the rent is counted: per booking (a flat hire), per day, or per hour. Days and hours are both rounded up — a part day is a day, a part hour is an hour.';
 
 --
 -- Name: COLUMN inventory_items.quality; Type: COMMENT; Schema: public; Owner: -
@@ -2217,6 +2229,18 @@ COMMENT ON COLUMN public.inventory_items.maintenance_qty IS 'Units out for clean
 --
 
 COMMENT ON COLUMN public.inventory_items.repair_qty IS 'Units out of use (damaged + maintenance), never bookable. Generated: write to the two columns it sums';
+
+--
+-- Name: COLUMN inventory_items.min_hours; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.inventory_items.min_hours IS 'Shortest hire in hours, for rent_per = hour only. NULL means one hour.';
+
+--
+-- Name: COLUMN inventory_items.max_hours; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.inventory_items.max_hours IS 'Longest hire in hours, for rent_per = hour only. NULL means no ceiling beyond the booking rules.';
 
 --
 -- Name: inventory_movements; Type: TABLE; Schema: public; Owner: -

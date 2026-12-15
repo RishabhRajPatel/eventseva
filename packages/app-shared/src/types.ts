@@ -683,7 +683,7 @@ export interface ApiErrorBody {
 
 export type ItemQuality = 'basic' | 'standard' | 'premium' | 'custom';
 export type ItemCondition = 'new' | 'good' | 'used' | 'needs_repair';
-export type RentPer = 'booking' | 'day';
+export type RentPer = 'booking' | 'day' | 'hour';
 
 export interface ItemCategory {
   id: string;

@@ -912,7 +912,7 @@ Rental stock (plates, chairs, speakers, coolers …): how many exist, how many a
 | `unit` | text | yes | `'piece'::text` |  |
 | `total_qty` | integer | yes |  |  |
 | `rent_paise` | integer | yes | `0` |  |
-| `rent_per` | text | yes | `'booking'::text` |  |
+| `rent_per` | text | yes | `'booking'::text` | How the rent is counted: per booking (a flat hire), per day, or per hour. Days and hours are both rounded up — a part day is a day, a part hour is an hour. |
 | `deposit_paise` | integer | yes | `0` |  |
 | `damage_paise` | integer | yes | `0` |  |
 | `min_qty` | integer | yes | `1` |  |
@@ -933,6 +933,8 @@ Rental stock (plates, chairs, speakers, coolers …): how many exist, how many a
 | `damaged_qty` | integer | yes | `0` | Units broken and not bookable: waiting to be repaired or written off |
 | `maintenance_qty` | integer | yes | `0` | Units out for cleaning or servicing and expected back; not bookable |
 | `repair_qty` | integer | yes | `(damaged_qty + maintenance_qty)` | Units out of use (damaged + maintenance), never bookable. Generated: write to the two columns it sums |
+| `min_hours` | integer |  |  | Shortest hire in hours, for rent_per = hour only. NULL means one hour. |
+| `max_hours` | integer |  |  | Longest hire in hours, for rent_per = hour only. NULL means no ceiling beyond the booking rules. |
 
 <details><summary>Rules and indexes</summary>
 
@@ -941,8 +943,12 @@ Rental stock (plates, chairs, speakers, coolers …): how many exist, how many a
 - Check: `CHECK (((length(unit) >= 1) AND (length(unit) <= 20)))`
 - Check: `CHECK (((max_days IS NULL) OR ((max_days >= 1) AND (max_days <= 60))))`
 - Check: `CHECK (((max_days IS NULL) OR (max_days >= min_days)))`
+- Check: `CHECK (((max_hours IS NULL) OR ((max_hours >= 1) AND (max_hours <= 720))))`
+- Check: `CHECK (((max_hours IS NULL) OR (min_hours IS NULL) OR (max_hours >= min_hours)))`
 - Check: `CHECK (((max_qty IS NULL) OR (max_qty >= 1)))`
 - Check: `CHECK (((min_days >= 1) AND (min_days <= 60)))`
+- Check: `CHECK (((min_hours IS NULL) OR ((min_hours >= 1) AND (min_hours <= 720))))`
+- Check: `CHECK (((rent_per = 'hour'::text) OR ((min_hours IS NULL) AND (max_hours IS NULL))))`
 - Check: `CHECK ((condition = ANY (ARRAY['new'::text, 'good'::text, 'used'::text, 'needs_repair'::text])))`
 - Check: `CHECK ((damage_paise >= 0))`
 - Check: `CHECK ((damaged_qty >= 0))`
@@ -954,7 +960,7 @@ Rental stock (plates, chairs, speakers, coolers …): how many exist, how many a
 - Check: `CHECK ((missing_paise >= 0))`
 - Check: `CHECK ((quality = ANY (ARRAY['basic'::text, 'standard'::text, 'premium'::text, 'custom'::text])))`
 - Check: `CHECK ((rent_paise >= 0))`
-- Check: `CHECK ((rent_per = ANY (ARRAY['booking'::text, 'day'::text])))`
+- Check: `CHECK ((rent_per = ANY (ARRAY['booking'::text, 'day'::text, 'hour'::text])))`
 - Check: `CHECK ((total_qty >= 0))`
 - Index: `CREATE INDEX ON inventory_items USING btree (vendor_id) WHERE ((deleted_at IS NULL) AND ((damaged_qty > 0) OR (maintenance_qty > 0) OR (condition = 'needs_repair'::text)))`
 - Index: `CREATE INDEX ON inventory_items USING btree (vendor_id, category_id) WHERE is_active`

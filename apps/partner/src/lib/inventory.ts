@@ -122,8 +122,12 @@ export const qualityLabel = (t: TFunction, item: { quality: ItemQuality; quality
   item.quality === 'custom' && item.qualityLabel ? item.qualityLabel : t(`inventory.quality.${item.quality}`);
 
 /** "₹10 / piece" or "₹400 / piece / day". */
-export const priceLabel = (t: TFunction, rupeesText: string, item: { unit: string; rentPer: 'booking' | 'day' }) =>
-  item.rentPer === 'day' ? t('inventory.pricePerDay', { price: rupeesText, unit: itemUnit(t, item.unit) }) : t('inventory.pricePer', { price: rupeesText, unit: itemUnit(t, item.unit) });
+export const priceLabel = (t: TFunction, rupeesText: string, item: { unit: string; rentPer: 'booking' | 'day' | 'hour' }) => {
+  const args = { price: rupeesText, unit: itemUnit(t, item.unit) };
+  if (item.rentPer === 'day') return t('inventory.pricePerDay', args);
+  if (item.rentPer === 'hour') return t('inventory.pricePerHour', args);
+  return t('inventory.pricePer', args);
+};
 
 /** Whole-number text box → number, or null when empty / not a number. */
 export function intOrNull(text: string): number | null {

@@ -122,7 +122,7 @@ export class EngineService {
     if (type === 'rental') {
       const { rows } = await q.query<ItemRow>(
         `SELECT i.id, i.name, i.unit, i.total_qty - i.repair_qty AS available, i.rent_paise, i.rent_per, i.deposit_paise, i.min_qty, i.max_qty,
-                i.min_days, i.max_days, i.damage_paise, i.missing_paise, i.quality, i.quality_label, i.condition, c.name_en AS category
+                i.min_days, i.max_days, i.min_hours, i.max_hours, i.damage_paise, i.missing_paise, i.quality, i.quality_label, i.condition, c.name_en AS category
            FROM inventory_items i LEFT JOIN item_categories c ON c.id = i.category_id
           WHERE i.vendor_id = $1 AND (($3 AND i.is_active AND i.deleted_at IS NULL AND i.condition <> 'needs_repair') OR NOT $3) AND i.id = ANY($2::uuid[])`,
         [svc.vendor_id, (req.lines ?? []).map((l) => l.itemId).filter((id) => /^[0-9a-f-]{36}$/i.test(id)), !agreed],
@@ -130,7 +130,7 @@ export class EngineService {
       // A change to a booking keeps the rent agreed for each item, even if the listing changed since.
       for (const r of rows) {
         const a = agreed?.items[r.id];
-        items.set(r.id, a ? { ...r, rent_paise: a.rentPaise, rent_per: a.rentPer, deposit_paise: a.depositPaise, min_qty: 1, max_qty: null, min_days: 1, max_days: null } : r);
+        items.set(r.id, a ? { ...r, rent_paise: a.rentPaise, rent_per: a.rentPer, deposit_paise: a.depositPaise, min_qty: 1, max_qty: null, min_days: 1, max_days: null, min_hours: null, max_hours: null } : r);
       }
     }
     const resource = svc.resource_id

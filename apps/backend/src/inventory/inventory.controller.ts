@@ -36,6 +36,9 @@ class ItemDto {
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(100_000) maxQty?: number | null;
   @IsOptional() @IsInt() @Min(1) @Max(60) minDays?: number;
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(60) maxDays?: number | null;
+  /** Hourly hire limits; only valid when rentPer is 'hour'. */
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(720) minHours?: number | null;
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(720) maxHours?: number | null;
   @IsOptional() @IsIn(ITEM_QUALITIES) quality?: (typeof ITEM_QUALITIES)[number];
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() @Length(1, 30) qualityLabel?: string | null;
   @IsOptional() @IsIn(ITEM_CONDITIONS) condition?: (typeof ITEM_CONDITIONS)[number];
@@ -62,6 +65,9 @@ class UpdateItemDto {
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(100_000) maxQty?: number | null;
   @IsOptional() @IsInt() @Min(1) @Max(60) minDays?: number;
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(60) maxDays?: number | null;
+  /** Hourly hire limits; only valid when rentPer is 'hour'. */
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(720) minHours?: number | null;
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(720) maxHours?: number | null;
   @IsOptional() @IsIn(ITEM_QUALITIES) quality?: (typeof ITEM_QUALITIES)[number];
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() @Length(1, 30) qualityLabel?: string | null;
   @IsOptional() @IsIn(ITEM_CONDITIONS) condition?: (typeof ITEM_CONDITIONS)[number];

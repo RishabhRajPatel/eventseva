@@ -206,7 +206,17 @@ function ItemForm({ item }: { item: InventoryItem | null }) {
       <View {...form.at('price')}>
         <PriceInput ref={form.ref('price')} testID="item-price" label={t('inventory.price')} value={price} onChange={setPrice} onBlur={form.blur('price')} showError={form.show('price')} />
       </View>
-      <Segmented options={[{ key: 'booking', label: t('inventory.perBooking') }, { key: 'day', label: t('inventory.perDay') }]} value={rentPer} onChange={setRentPer} />
+      {/* Per booking is a flat hire; per day and per hour are both rounded up by the server, so a
+          part day is a day and a part hour is an hour. */}
+      <Segmented
+        options={[
+          { key: 'booking', label: t('inventory.perBooking') },
+          { key: 'day', label: t('inventory.perDay') },
+          { key: 'hour', label: t('inventory.perHour') },
+        ]}
+        value={rentPer}
+        onChange={setRentPer}
+      />
       <View style={styles.group} accessibilityRole="radiogroup" accessibilityLabel={t('inventory.unit')}>
         <Txt variant="bold" size="sm">{t('inventory.unit')}</Txt>
         <View style={styles.chips}>

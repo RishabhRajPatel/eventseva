@@ -1101,7 +1101,9 @@
     "damaged": "टूटे हुए",
     "damagedHint": "टूटे हैं; बुक नहीं हो सकते",
     "maintenance": "धुलाई या मरम्मत में",
-    "maintenanceHint": "धुलाई में गए हैं; बुक नहीं हो सकते"
+    "maintenanceHint": "धुलाई में गए हैं; बुक नहीं हो सकते",
+    "perHour": "प्रति घंटा",
+    "pricePerHour": "{{price}} / {{unit}} / घंटा"
   },
   "rentalSettings": {
     "title": "किराये की सेटिंग",

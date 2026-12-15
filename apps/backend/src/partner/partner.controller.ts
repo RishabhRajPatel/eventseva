@@ -17,6 +17,7 @@ import {
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, Length, Matches, Max, Min, ValidateIf } from 'class-validator';
 import type { Language, VendorStatus } from '@eventseva/core';
 import { AppError } from '../common/errors';
+import { assertCityCovers } from '../catalog/city-coverage';
 import { Db, Queryable } from '../db/db.service';
 import { Auth, AuthGuard } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/token.service';
@@ -110,6 +111,7 @@ interface OwnVendor {
   id: string;
   status: VendorStatus;
   category_id: number;
+  city_id: number;
 }
 
 /**
@@ -128,7 +130,7 @@ export class PartnerController {
   private async own(q: Queryable, userId: string, lock = false): Promise<OwnVendor> {
     const v = await this.db.one<OwnVendor>(
       q,
-      `SELECT id, status, category_id FROM vendors WHERE user_id = $1 ${lock ? 'FOR UPDATE' : ''}`,
+      `SELECT id, status, category_id, city_id FROM vendors WHERE user_id = $1 ${lock ? 'FOR UPDATE' : ''}`,
       [userId],
     );
     if (!v) throw new AppError('VENDOR_NOT_FOUND', 'Create your business profile first.', HttpStatus.NOT_FOUND);
@@ -150,7 +152,13 @@ export class PartnerController {
     return { ...detail, missingForReview: missingForReview(detail) };
   }
 
-  private async checkRefs(q: Queryable, body: VendorProfileDto | CreateVendorDto) {
+  /**
+   * @param current the vendor's existing city and category on an edit, so the pair being checked
+   *   is the one the row will actually hold. A vendor moving city keeps their category and vice
+   *   versa, and it is the *combination* a city's coverage is about.
+   */
+  private async checkRefs(q: Queryable, body: VendorProfileDto | CreateVendorDto,
+                          current?: { cityId: number; categoryId: number }) {
     if (body.categoryId !== undefined) {
       const ok = await this.db.one(q, 'SELECT 1 FROM categories WHERE id = $1 AND is_active', [body.categoryId]);
       if (!ok) throw new AppError('CATEGORY_NOT_FOUND', 'This service type does not exist.');
@@ -158,6 +166,15 @@ export class PartnerController {
     if (body.cityId !== undefined) {
       const ok = await this.db.one(q, 'SELECT 1 FROM cities WHERE id = $1 AND is_active', [body.cityId]);
       if (!ok) throw new AppError('CITY_NOT_FOUND', 'We are not in this city yet.');
+    }
+    // Phase H's city coverage, enforced. Only when the pair is actually changing: a vendor already
+    // registered in a category a city has since closed may still edit their own address without
+    // being refused for a decision taken after they joined.
+    const cityId = body.cityId ?? current?.cityId;
+    const categoryId = body.categoryId ?? current?.categoryId;
+    const changing = body.cityId !== undefined || body.categoryId !== undefined;
+    if (changing && cityId !== undefined && categoryId !== undefined) {
+      await assertCityCovers(q, cityId, categoryId);
     }
     if ((body.lat === undefined) !== (body.lng === undefined)) {
       throw new AppError('VALIDATION', 'Send lat and lng together.');
@@ -191,7 +208,7 @@ export class PartnerController {
       if (body.categoryId !== undefined && body.categoryId !== v.category_id && !['draft', 'rejected'].includes(v.status)) {
         throw new AppError('CATEGORY_LOCKED', 'Contact EventSeva support to change your service type.', HttpStatus.CONFLICT);
       }
-      await this.checkRefs(client, body);
+      await this.checkRefs(client, body, { cityId: v.city_id, categoryId: v.category_id });
       await client.query(
         `UPDATE vendors SET business_name = COALESCE($2, business_name), category_id = COALESCE($3, category_id),
                 city_id = COALESCE($4, city_id), area = COALESCE($5, area), address = COALESCE($6, address),
