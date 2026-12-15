@@ -512,6 +512,86 @@ describe('admin intelligence (Phase H)', () => {
       await as(superAdmin).put(`/v1/admin/cities/${cityId}/categories`, { categoryIds: [999_999] }).expect(400);
     });
 
+    /**
+     * Coverage was configured, stored and audited for a month before anything read it back, which
+     * is the failure mode worth a test of its own: an admin who had closed a category would
+     * reasonably believe a vendor could no longer register for it, and they could. These four say
+     * what the rows actually do now.
+     */
+    describe('and what the coverage rows actually do', () => {
+      const tentCategory = async () => (await t.db.one(t.db, `SELECT id FROM categories WHERE slug = 'tent'`)).id as number;
+      const newPartner = async (phone = '9877777777') => (await t.login(phone, 'partner')).body.accessToken as string;
+
+      it('refuses a vendor registering for a category the city is not open for', async () => {
+        await as(superAdmin).put(`/v1/admin/cities/${cityId}/categories`, { categoryIds: [djCategory] }).expect(200);
+
+        const err = (await as(await newPartner()).post('/v1/partner/vendor', {
+          businessName: 'Sharma Tent House', categoryId: await tentCategory(), cityId, area: 'Civil Lines',
+        }).expect(409)).body.error;
+        expect(err.code).toBe('CATEGORY_NOT_IN_CITY');
+        // Named for a vendor, who has never heard the word "coverage".
+        expect(err.message).toMatch(/Prayagraj/);
+      });
+
+      it('lets them register for one it is open for', async () => {
+        await as(superAdmin).put(`/v1/admin/cities/${cityId}/categories`, { categoryIds: [djCategory] }).expect(200);
+        await as(await newPartner()).post('/v1/partner/vendor', {
+          businessName: 'Another DJ', categoryId: djCategory, cityId, area: 'Civil Lines',
+        }).expect(201);
+      });
+
+      /**
+       * The convention the whole feature rests on. A city nobody has configured is open for
+       * everything, which is why enforcement could be added a month late without narrowing a
+       * single existing deployment by accident.
+       */
+      it('lets a vendor register for anything in a city with no coverage rows', async () => {
+        await as(await newPartner()).post('/v1/partner/vendor', {
+          businessName: 'Sharma Tent House', categoryId: await tentCategory(), cityId, area: 'Civil Lines',
+        }).expect(201);
+      });
+
+      /**
+       * A coverage change is a decision about new business. Evicting vendors who joined before it
+       * — hiding them, cancelling their bookings, refusing their edits — would be a far larger act
+       * than the admin pressing the button meant, so an existing vendor may still edit their own
+       * address in a category that has since been closed.
+       */
+      it('does not evict a vendor who was already registered when it was closed', async () => {
+        const tent = await tentCategory();
+        // The city closes to DJs. Raj DJ registered before that and is already approved.
+        await as(superAdmin).put(`/v1/admin/cities/${cityId}/categories`, { categoryIds: [tent] }).expect(200);
+
+        await as(vendorToken).patch('/v1/partner/vendor', { address: '14 Civil Lines, Prayagraj' }).expect(200);
+        expect((await as(vendorToken).get('/v1/partner/vendor').expect(200)).body.address).toBe('14 Civil Lines, Prayagraj');
+      });
+
+      it('still refuses a vendor moving into the closed category', async () => {
+        const tent = await tentCategory();
+        await as(superAdmin).put(`/v1/admin/cities/${cityId}/categories`, { categoryIds: [tent] }).expect(200);
+
+        // Registers in the open category, then tries to switch to the closed one while still a draft
+        // (an approved vendor is stopped earlier, by CATEGORY_LOCKED).
+        const other = await newPartner();
+        await as(other).post('/v1/partner/vendor', { businessName: 'Sharma Tent House', categoryId: tent, cityId, area: 'Civil Lines' }).expect(201);
+        expect((await as(other).patch('/v1/partner/vendor', { categoryId: djCategory }).expect(409)).body.error.code)
+          .toBe('CATEGORY_NOT_IN_CITY');
+      });
+
+      it('offers the apps only the categories the city is open for', async () => {
+        const all = (await t.http().get('/v1/categories').expect(200)).body.items.length;
+        await as(superAdmin).put(`/v1/admin/cities/${cityId}/categories`, { categoryIds: [djCategory] }).expect(200);
+
+        // Without a city the answer is what it has always been: every active category.
+        expect((await t.http().get('/v1/categories').expect(200)).body.items).toHaveLength(all);
+        const forCity = (await t.http().get(`/v1/categories?cityId=${cityId}`).expect(200)).body.items;
+        expect(forCity.map((c: { id: number }) => c.id)).toEqual([djCategory]);
+
+        await as(superAdmin).put(`/v1/admin/cities/${cityId}/categories`, { categoryIds: [] }).expect(200);
+        expect((await t.http().get(`/v1/categories?cityId=${cityId}`).expect(200)).body.items).toHaveLength(all);
+      });
+    });
+
     it('lists the vendors and the bookings a city holds', async () => {
       await booking();
       const vendors = (await as(superAdmin).get(`/v1/admin/cities/${cityId}/vendors`).expect(200)).body;
