@@ -18,7 +18,8 @@
 import { todayIst } from '../src/bookings/booking.rules';
 import { MIN_SAMPLE } from '../src/insights/performance.service';
 import { REVIEW_AT } from '../src/risk/risk.rules';
-import { checkContent, MAX_SENDS_PER_DAY } from '../src/broadcasts/broadcasts.service';
+import { BroadcastsService, checkContent, MAX_SENDS_PER_DAY } from '../src/broadcasts/broadcasts.service';
+import { BookingsService } from '../src/bookings/bookings.service';
 import { redact, REDACTED } from '../src/admin/audit';
 import { createTestApp, restoreLiveCategories, TestApp } from './helpers';
 
@@ -752,6 +753,96 @@ describe('admin intelligence (Phase H)', () => {
         [customerId],
       );
       expect(note).toMatchObject({ kind: 'announcement', title: 'प्रयागराज में नया' });
+    });
+
+    /**
+     * A draft could carry a time and the row said `scheduled`, and for a month nothing looked at
+     * it — the date was a note to the admin rather than a schedule, and a person still pressed
+     * send. These say what the clock now does on its own.
+     */
+    describe('scheduled for later', () => {
+      const broadcasts = () => t.app.get(BroadcastsService);
+      const minutesFromNow = (n: number) => new Date(Date.now() + n * 60_000).toISOString();
+      const statusOf = async (id: string) =>
+        (await t.db.one<{ status: string }>(t.db, 'SELECT status FROM broadcasts WHERE id = $1', [id]))!.status;
+      const announcementsFor = async (userId: string) =>
+        (await t.db.one<{ n: number }>(t.db, `SELECT count(*)::int AS n FROM notifications WHERE user_id = $1 AND kind = 'announcement'`, [userId]))!.n;
+
+      it('goes out by itself once its time has come', async () => {
+        const b = (await draft({ scheduledAt: minutesFromNow(-5) }).expect(201)).body;
+        expect(b.status).toBe('scheduled');
+
+        expect(await broadcasts().dispatchDue()).toBe(1);
+
+        expect(await statusOf(b.id)).toBe('sent');
+        expect(await announcementsFor(customerId)).toBe(1);
+      });
+
+      it('is left alone until then', async () => {
+        const b = (await draft({ scheduledAt: minutesFromNow(60) }).expect(201)).body;
+        expect(await broadcasts().dispatchDue()).toBe(0);
+        expect(await statusOf(b.id)).toBe('scheduled');
+        expect(await announcementsFor(customerId)).toBe(0);
+      });
+
+      /** Two servers sweeping, or one sweeping twice: still one announcement per person. */
+      it('is not announced twice however often the sweep runs', async () => {
+        const b = (await draft({ scheduledAt: minutesFromNow(-5) }).expect(201)).body;
+        await broadcasts().dispatchDue();
+        expect(await broadcasts().dispatchDue()).toBe(0);
+
+        expect(await statusOf(b.id)).toBe('sent');
+        expect(await announcementsFor(customerId)).toBe(1);
+      });
+
+      /**
+       * The one that matters after an outage: a server that was down over the weekend must not
+       * wake up and announce that a sale ends today.
+       */
+      it('is cancelled rather than sent when it is more than a day late', async () => {
+        const b = (await draft({ scheduledAt: minutesFromNow(-5) }).expect(201)).body;
+        await t.db.query(`UPDATE broadcasts SET scheduled_at = now() - interval '30 hours' WHERE id = $1`, [b.id]);
+
+        expect(await broadcasts().dispatchDue()).toBe(0);
+        expect(await statusOf(b.id)).toBe('cancelled');
+        expect(await announcementsFor(customerId)).toBe(0);
+        // And the record says who it belonged to and why it never went.
+        const audit = await t.db.one<{ action: string; after: { reason?: string } }>(
+          t.db, `SELECT action, after FROM admin_audit_log WHERE target_id = $1 ORDER BY id DESC LIMIT 1`, [b.id],
+        );
+        expect(audit!.action).toBe('broadcast.cancel');
+        expect(audit!.after.reason).toMatch(/more than a day/);
+      });
+
+      /**
+       * The campaign cap is about the recipient's attention, so a scheduled announcement that
+       * would breach it waits for a slot instead of being thrown away.
+       */
+      it('waits for a slot rather than being dropped when the day is already full', async () => {
+        for (let i = 0; i < MAX_SENDS_PER_DAY; i += 1) {
+          const filler = (await draft({ titleEn: `Filler ${i}`, titleHi: `भराई ${i}` }).expect(201)).body;
+          await as(superAdmin).post(`/v1/admin/broadcasts/${filler.id}/send`).expect(200);
+          await t.db.query(`UPDATE broadcasts SET sent_at = sent_at - interval '20 minutes' WHERE id = $1`, [filler.id]);
+        }
+        const late = (await draft({ titleEn: 'One too many', titleHi: 'एक ज़्यादा' }).expect(201)).body;
+        await t.db.query(`UPDATE broadcasts SET status = 'scheduled', scheduled_at = now() - interval '1 minute' WHERE id = $1`, [late.id]);
+
+        expect(await broadcasts().dispatchDue()).toBe(0);
+        // Still queued, not cancelled and not sent: the next sweep after the cap clears will take it.
+        expect(await statusOf(late.id)).toBe('scheduled');
+
+        await t.db.query(`UPDATE broadcasts SET sent_at = sent_at - interval '2 days' WHERE status = 'sent'`);
+        expect(await broadcasts().dispatchDue()).toBe(1);
+        expect(await statusOf(late.id)).toBe('sent');
+      });
+
+      /** The dispatcher is reached by the sweep, which is the only scheduler this app has. */
+      it('is dispatched by the sweep itself, not only by calling the service', async () => {
+        const b = (await draft({ scheduledAt: minutesFromNow(-5) }).expect(201)).body;
+        const result = await t.app.get(BookingsService).sweep();
+        expect(result.announced).toBe(1);
+        expect(await statusOf(b.id)).toBe('sent');
+      });
     });
 
     it('sending twice does not announce twice', async () => {

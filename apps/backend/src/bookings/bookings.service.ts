@@ -18,6 +18,7 @@ import { releaseAll, renewAll, Unavailable } from '../engine/reservations';
 import { CashService } from './cash.service';
 import { SettingsService } from '../admin/settings.service';
 import { CommissionService } from '../commission/commission.service';
+import { BroadcastsService } from '../broadcasts/broadcasts.service';
 import { VendorViewsService } from '../analytics/vendor-views.service';
 import { daysBefore, refundPercentFrom } from '../engine/rules';
 import type { BookingTypeKey, CancellationPolicy, Need } from '../engine/types';
@@ -163,6 +164,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     private readonly settings: SettingsService,
     private readonly vendorViews: VendorViewsService,
     private readonly commission: CommissionService,
+    private readonly broadcasts: BroadcastsService,
   ) {}
 
   onModuleInit() {
@@ -1018,7 +1020,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
    * row up again. Done separately, a booking could end up expired with its capacity still held and
    * nobody told, and nothing would ever retry it: the claim no longer matches.
    */
-  async sweep(now = new Date()): Promise<{ expired: number; completed: number; reminded: number; overdue: number; prunedViews: number }> {
+  async sweep(now = new Date()): Promise<{ expired: number; completed: number; reminded: number; overdue: number; prunedViews: number; announced: number }> {
     // Every step runs whatever the one before it did, so a row the database keeps refusing cannot
     // hold up the payouts and reminders behind it. What failed is collected and thrown at the end.
     const failures: string[] = [];
@@ -1143,10 +1145,13 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     // scheduler, not because it has anything to do with bookings; on every run but the first of a
     // day it is one index probe that finds nothing.
     const prunedViews = await this.step(failures, 'prune-vendor-views', () => this.vendorViews.prune(now), 0);
+    // Announcements whose time has come. Here for the same reason the view pruning is: this is the
+    // app's only scheduler, not because an announcement has anything to do with a booking.
+    const announced = await this.step(failures, 'scheduled-announcements', () => this.broadcasts.dispatchDue(now), 0);
 
     // Each failure was already logged with its step; this makes the whole run count as failed.
     if (failures.length) throw new Error(`sweep: ${failures.length} step(s) failed — ${failures.join('; ')}`);
-    return { expired, completed, reminded, overdue, prunedViews };
+    return { expired, completed, reminded, overdue, prunedViews, announced };
   }
 
   /**

@@ -23,7 +23,7 @@
 //
 //   4. **Content validation on the server.** Lengths, control characters and links — see
 //      `checkContent`.
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { AppError } from '../common/errors';
 import { Db, Queryable } from '../db/db.service';
 import { writeAudit } from '../admin/audit';
@@ -46,6 +46,16 @@ export const MIN_GAP_MINUTES = 10;
 const PREVIEW_NAMES = 5;
 
 const PAGE = 25;
+
+/** How many scheduled announcements one sweep will take on. Far above any real backlog. */
+const DISPATCH_BATCH = 20;
+
+/**
+ * How late is too late. A server that was down over the weekend must not wake up and announce
+ * that a sale ends today — a late announcement is worse than a missed one, and only the missed
+ * one can be recovered by an admin pressing send.
+ */
+const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export interface BroadcastInput {
   titleEn: string;
@@ -93,6 +103,8 @@ export function checkContent(text: string, field: string): string {
 
 @Injectable()
 export class BroadcastsService {
+  private readonly logger = new Logger(BroadcastsService.name);
+
   constructor(private readonly db: Db) {}
 
   /**
@@ -328,6 +340,74 @@ export class BroadcastsService {
       if (sent) await client.query(`SELECT pg_notify('push', $1)`, [id]);
     });
     return this.get(id);
+  }
+
+  /**
+   * Sends the announcements whose time has come. Called once per sweep.
+   *
+   * Until this existed a draft could carry a time, the row said `scheduled`, and **nothing ever
+   * looked at it** — a person still had to press send, which made the date a note to themselves
+   * rather than a schedule. `'sending'` was already in the status CHECK from the first migration
+   * and unused; it is the claim.
+   *
+   * Three decisions worth stating, because each is a thing that could have gone another way:
+   *
+   * **Claimed, not scanned.** A row moves to `sending` in its own committed statement, with
+   * `SKIP LOCKED`, so a second server's sweep steps over it instead of sending the same
+   * announcement again. The `ON CONFLICT DO NOTHING` in `send` would have caught a duplicate
+   * anyway; this stops two servers doing the work to discover that.
+   *
+   * **Whoever scheduled it, sent it.** The audit row names `created_by`, not the sweep. Nobody
+   * else decided anything, and an audit log that attributes a campaign to "the system" loses the
+   * only fact worth recording about it.
+   *
+   * **More than a day late is not sent.** A server that was down over the weekend must not wake up
+   * and announce that a sale ends today. Those are cancelled with an audit row saying why, and an
+   * admin who still wants them sends them deliberately. A late announcement is worse than a missed
+   * one, and the missed one is recoverable.
+   */
+  async dispatchDue(now = new Date()): Promise<number> {
+    const stale = new Date(now.getTime() - STALE_AFTER_MS);
+    // Too late to be worth sending. Cancelled one at a time so each gets its own audit row.
+    const { rows: late } = await this.db.query<{ id: string; created_by: string }>(
+      `UPDATE broadcasts SET status = 'cancelled', updated_at = now()
+        WHERE id IN (
+          SELECT id FROM broadcasts WHERE status = 'scheduled' AND scheduled_at <= $1
+           ORDER BY scheduled_at FOR UPDATE SKIP LOCKED LIMIT $2
+        ) RETURNING id, created_by`,
+      [stale, DISPATCH_BATCH],
+    );
+    for (const b of late) {
+      await this.db.tx((client) =>
+        writeAudit(client, b.created_by, 'broadcast.cancel', 'broadcast', b.id,
+          { status: 'scheduled' }, { status: 'cancelled', reason: 'missed its time by more than a day' }));
+      this.logger.warn(`broadcast ${b.id} was more than ${STALE_AFTER_MS / 3_600_000}h late; cancelled rather than sent`);
+    }
+
+    const { rows: due } = await this.db.query<{ id: string; created_by: string }>(
+      `UPDATE broadcasts SET status = 'sending', updated_at = now()
+        WHERE id IN (
+          SELECT id FROM broadcasts WHERE status = 'scheduled' AND scheduled_at <= $1
+           ORDER BY scheduled_at FOR UPDATE SKIP LOCKED LIMIT $2
+        ) RETURNING id, created_by`,
+      [now, DISPATCH_BATCH],
+    );
+
+    let sent = 0;
+    for (const b of due) {
+      try {
+        await this.send(b.created_by, b.id);
+        sent += 1;
+      } catch (err) {
+        // The commonest reason is the campaign rate limit, and a scheduled announcement that would
+        // breach it should wait rather than be thrown away — so it goes back in the queue and the
+        // next sweep tries again. It will be cancelled by the staleness rule above if it waits a
+        // whole day, which is the right end for something nobody can find a slot for.
+        await this.db.query(`UPDATE broadcasts SET status = 'scheduled', updated_at = now() WHERE id = $1 AND status = 'sending'`, [b.id]);
+        this.logger.error(`scheduled broadcast ${b.id} not sent, will retry: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return sent;
   }
 
   /**
