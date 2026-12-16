@@ -207,6 +207,10 @@ describe('admin intelligence under concurrency and volume (Phase H)', () => {
      */
     afterEach(async () => {
       await t.db.query('TRUNCATE bookings, events, services, vendors CASCADE');
+      // The default item categories hang off `vendors`, so that CASCADE takes them too — and the
+      // next suite's `createTestApp` snapshots an empty list and can never put them back. Two
+      // suites failed exactly that way in the full run while passing on their own.
+      await t.restoreItemCategories();
     });
 
     /**

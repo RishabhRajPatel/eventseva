@@ -54,6 +54,13 @@ export interface TestApp {
   push: FakePushSender;
   http: () => ReturnType<typeof request>;
   reset: () => Promise<void>;
+  /**
+   * Puts the default item categories back.
+   *
+   * They hang off the vendors table family, so any `TRUNCATE … vendors CASCADE` takes them with it.
+   * `reset()` does this already; a spec that truncates on its own has to say so itself.
+   */
+  restoreItemCategories: () => Promise<void>;
   /** Full send → verify; fails the test unless verify returns `status`. */
   login: (phone: string, app?: 'customer' | 'partner', status?: number) => Promise<request.Response>;
   /**
@@ -119,6 +126,27 @@ export async function createTestApp(): Promise<TestApp> {
   const http = () => request(app.getHttpServer());
   // Default item categories hang off vendors' table family, so TRUNCATE … CASCADE empties them: put them back.
   const itemCategories = (await db.query('SELECT key, name_en, name_hi, examples_en, examples_hi, sort_order FROM item_categories WHERE vendor_id IS NULL')).rows;
+  /**
+   * If they are already gone, this suite cannot restore what it never saw — and every test in it
+   * that needs a category will fail several screens later with "cannot read properties of
+   * undefined". That happened for real: `admin-intelligence-races` truncated `vendors CASCADE`
+   * without putting them back, and the two suites that happened to run next failed in the full
+   * suite while passing alone. Fail here instead, pointing at the cause.
+   */
+  if (!itemCategories.length) {
+    throw new Error(
+      'item_categories has no defaults left: a previous suite truncated the vendors family without restoring them. '
+      + 'Any spec that TRUNCATEs vendors CASCADE must call `t.restoreItemCategories()` afterwards.',
+    );
+  }
+  const restoreItemCategories = async () => {
+    for (const c of itemCategories) {
+      await db.query(
+        `INSERT INTO item_categories (key, name_en, name_hi, examples_en, examples_hi, sort_order) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+        [c.key, c.name_en, c.name_hi, c.examples_en, c.examples_hi, c.sort_order],
+      );
+    }
+  };
 
   return {
     app,
@@ -136,13 +164,9 @@ export async function createTestApp(): Promise<TestApp> {
       // insurance rather than a fix; it costs nothing when there is nothing in flight.
       await app.get(VendorViewsService).flush();
       await truncateAll(db);
-      for (const c of itemCategories) {
-        await db.query(
-          `INSERT INTO item_categories (key, name_en, name_hi, examples_en, examples_hi, sort_order) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
-          [c.key, c.name_en, c.name_hi, c.examples_en, c.examples_hi, c.sort_order],
-        );
-      }
+      await restoreItemCategories();
     },
+    restoreItemCategories,
     login: async (phone, appName = 'customer', status = 200) => {
       // Each login from its own IP, so tests with many users do not hit the per-IP limit.
       const sent = await http().post('/v1/auth/otp/send').set('X-Forwarded-For', `10.${phone.slice(-6, -4)}.${phone.slice(-4, -2)}.${phone.slice(-2)}`).send({ phone });
