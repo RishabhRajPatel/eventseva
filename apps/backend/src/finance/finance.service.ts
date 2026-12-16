@@ -535,7 +535,14 @@ export class FinanceService {
                      THEN b.amount_paise - COALESCE((SELECT sum(cr.amount_paise) FROM cash_receipts cr
                                                       WHERE cr.booking_id = b.id AND cr.kind IN ('advance', 'balance')), 0)
                      WHEN b.booking_type = 'slot'
-                     THEN CASE WHEN b.status = 'confirmed' THEN b.amount_paise - b.advance_paise ELSE 0 END
+                     -- Less whatever the vendor has recorded taking in hand. Until there was a way
+                     -- to record it this was always the whole balance, so a vendor who had been
+                     -- paid on the day still saw it listed until the sweep dropped it.
+                     THEN CASE WHEN b.status = 'confirmed'
+                               THEN b.amount_paise - b.advance_paise
+                                    - COALESCE((SELECT sum(cr.amount_paise) FROM cash_receipts cr
+                                                 WHERE cr.booking_id = b.id AND cr.kind IN ('advance', 'balance')), 0)
+                               ELSE 0 END
                      ELSE b.amount_paise - b.discount_paise
                           - COALESCE((SELECT sum(pm.amount_paise) FROM payments pm
                                        WHERE pm.booking_id = b.id AND pm.type IN ${PRICE_TYPES} AND pm.status = 'paid'), 0)

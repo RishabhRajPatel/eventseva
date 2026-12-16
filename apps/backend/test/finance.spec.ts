@@ -507,6 +507,62 @@ describe('vendor finance (Phase F)', () => {
       expect((await receivables()).fromCustomers).toMatchObject({ totalPaise: 0, count: 0 });
     });
 
+    /**
+     * And now the vendor can say they were paid.
+     *
+     * Before this there was no way to record it: `cash.record` refused anything that was not a
+     * `pay_mode = 'cash'` booking, so a slot balance handed over at the event was confirmed by
+     * nothing and sat in the list until the sweep dropped it. The vendor was left looking at money
+     * they were already holding.
+     */
+    it('drops a slot balance the vendor has recorded taking in hand', async () => {
+      const id = await booking(inDays(-3));
+      const b = await row(id);
+      const balance = b.amount_paise - b.advance_paise;
+      expect((await receivables()).fromCustomers.totalPaise).toBe(balance);
+
+      // Half now…
+      await as(token).post(`/v1/partner/bookings/${id}/cash`, { kind: 'balance', amountPaise: Math.round(balance / 2) }).expect(200);
+      expect((await receivables()).fromCustomers.totalPaise).toBe(balance - Math.round(balance / 2));
+
+      // …and the rest. Nothing is owed, so nothing is listed.
+      await as(token).post(`/v1/partner/bookings/${id}/cash`, { kind: 'balance', amountPaise: balance - Math.round(balance / 2) }).expect(200);
+      expect((await receivables()).fromCustomers).toMatchObject({ totalPaise: 0, count: 0 });
+    });
+
+    /** The advance went through the gateway, so only the rest is ever collectable in hand. */
+    it('will not let a vendor record more cash than the slot balance', async () => {
+      const id = await booking(inDays(-3));
+      const b = await row(id);
+      const err = (await as(token).post(`/v1/partner/bookings/${id}/cash`, {
+        kind: 'balance', amountPaise: b.amount_paise,
+      }).expect(400)).body.error;
+      expect(err.code).toBe('CASH_TOO_MUCH');
+    });
+
+    /** A rental's balance is payable in the app, so cash against it would be a second answer. */
+    it('still refuses cash on a booking that is paid online', async () => {
+      const v = await makeVendor('9866666666', 'Tent Cash Test', 'tent');
+      const cats = (await as(v.token).get('/v1/partner/item-categories').expect(200)).body.items;
+      const item = (await as(v.token).post('/v1/partner/inventory', {
+        name: 'Steel chair', categoryId: cats.find((c: { key: string }) => c.key === 'furniture').id,
+        unit: 'piece', rentPaise: 1_000, totalQty: 50,
+      }).expect(201)).body;
+      const svc = (await t.db.one(t.db, `SELECT id FROM services WHERE vendor_id = $1 AND booking_type = 'rental'`, [v.id]))!.id;
+      const event = (await as(customerToken).post('/v1/events', {
+        title: 'Shaadi', eventType: 'wedding', eventDate: inDays(25), cityId,
+      }).expect(201)).body;
+      const rental = (await as(customerToken).post('/v1/engine-bookings', {
+        eventId: event.id, serviceId: svc, startsAt: `${inDays(25)}T10:00:00+05:30`, endsAt: `${inDays(26)}T10:00:00+05:30`,
+        lines: [{ itemId: item.id, qty: 10 }],
+      }).expect(201)).body.id;
+      await as(v.token).post(`/v1/partner/bookings/${rental}/accept`).expect(200);
+      await as(customerToken).post(`/v1/bookings/${rental}/pay/dev`).expect(200);
+
+      expect((await as(v.token).post(`/v1/partner/bookings/${rental}/cash`, { kind: 'balance', amountPaise: 1_000 }).expect(409)).body.error.code)
+        .toBe('NOT_CASH_BOOKING');
+    });
+
     /** A rental is different: its balance *is* payable in the app, so what is left is really owed. */
     it('a rental balance is owed until it is paid, and then it is not', async () => {
       const v = await makeVendor('9877777777', 'Shree Tent House', 'tent');
