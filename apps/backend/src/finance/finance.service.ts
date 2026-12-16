@@ -700,6 +700,110 @@ export class FinanceService {
     return { ok: checks.every((c) => c.ok), checkedAt: new Date().toISOString(), checks };
   }
 
+  /**
+   * What one booking actually made, after everything it cost.
+   *
+   * `vendor_expenses.booking_id` has been written and indexed since Phase F and **nothing ever read
+   * it back** — a vendor could tag the lorry diesel to the Sharma wedding and then have no way to
+   * ask what the Sharma wedding came to. That is the whole feature: the tag was already being
+   * collected for a report that did not exist.
+   *
+   * Every figure is **derived from the source that owns it**, exactly as the window summary is:
+   * commission from the booking, repairs from Phase E's reports, extra charges from
+   * `booking_charges`, typed costs from the expense book. Nothing is copied into a per-booking
+   * table, because a copy needs a sync job and the day the sync falls behind is the day a vendor's
+   * profit is quietly wrong with nothing looking broken.
+   *
+   * Two things it deliberately does not do:
+   *
+   *   * **No share of overheads.** Godown rent is not divided across the month's bookings by any
+   *     rule this code could pick. An expense counts here only when the vendor said which booking
+   *     it was for, so a vendor who tags nothing sees costs of zero rather than an invented split.
+   *   * **No promotion spend.** Featured placement buys *enquiries*, not one booking, and charging
+   *     it to whichever booking happened to follow would be arithmetic pretending to be a fact.
+   *
+   * Both are left out of the costs and named in the response, so the number is honest about what
+   * it is: the direct margin on this job.
+   */
+  async bookingProfit(vendorId: string, bookingId: string) {
+    const b = await this.db.one<{
+      id: string; day: string; status: string; amount: number; tax: number; deposit: number;
+      refund: number; commission: number; title: string | null; customer: string | null;
+    }>(
+      this.db,
+      `SELECT b.id, to_char(b.day, 'YYYY-MM-DD') AS day, b.status,
+              b.amount_paise::bigint AS amount, b.tax_paise::bigint AS tax, b.deposit_paise::bigint AS deposit,
+              b.refund_paise::bigint AS refund, b.commission_paise::bigint AS commission,
+              e.title, u.name AS customer
+         FROM bookings b
+         LEFT JOIN events e ON e.id = b.event_id
+         LEFT JOIN users u ON u.id = b.customer_id
+        WHERE b.id = $1 AND b.vendor_id = $2`,
+      [bookingId, vendorId],
+    );
+    // Another vendor's booking is not found, the same answer as one that does not exist.
+    if (!b) throw new AppError('BOOKING_NOT_FOUND', 'Booking not found.', HttpStatus.NOT_FOUND);
+
+    const [charges, expenses, repairs] = await Promise.all([
+      this.db.one<{ amount: number; n: number }>(
+        this.db,
+        `SELECT COALESCE(sum(amount_paise), 0)::bigint AS amount, count(*)::int AS n
+           FROM booking_charges WHERE booking_id = $1 AND status IN ('accepted', 'resolved')`,
+        [bookingId],
+      ),
+      this.db.one<{ amount: number; n: number }>(
+        this.db,
+        `SELECT COALESCE(sum(amount_paise), 0)::bigint AS amount, count(*)::int AS n
+           FROM vendor_expenses WHERE vendor_id = $1 AND booking_id = $2`,
+        [vendorId, bookingId],
+      ),
+      this.db.one<{ amount: number; n: number }>(
+        this.db,
+        `SELECT COALESCE(sum(actual_cost_paise), 0)::bigint AS amount, count(*)::int AS n
+           FROM damage_reports WHERE vendor_id = $1 AND booking_id = $2 AND repair_status = 'repaired'`,
+        [vendorId, bookingId],
+      ),
+    ]);
+
+    const n = (v: unknown) => Number(v ?? 0);
+    const earning = ['confirmed', 'completed'].includes(b.status);
+    // GST is held for the government and a deposit is the customer's: neither was ever the
+    // vendor's to earn, which is the same line `summary` draws.
+    const revenue = earning ? Math.max(0, n(b.amount) - n(b.tax) - n(b.deposit) - n(b.refund) + n(charges!.amount)) : 0;
+    const commission = earning ? n(b.commission) : 0;
+    const costs = commission + n(expenses!.amount) + n(repairs!.amount);
+
+    return {
+      bookingId: b.id,
+      day: b.day,
+      status: b.status,
+      eventTitle: b.title,
+      customerName: b.customer,
+      /** Zero for a booking that never became money, rather than a profit on something cancelled. */
+      counted: earning,
+      revenue: {
+        pricePaise: n(b.amount),
+        taxPaise: n(b.tax),
+        depositPaise: n(b.deposit),
+        refundedPaise: n(b.refund),
+        extraChargesPaise: n(charges!.amount),
+        extraCharges: n(charges!.n),
+        netPaise: revenue,
+      },
+      costs: {
+        commissionPaise: commission,
+        expensesPaise: n(expenses!.amount),
+        expenses: n(expenses!.n),
+        repairsPaise: n(repairs!.amount),
+        repairs: n(repairs!.n),
+        totalPaise: costs,
+      },
+      profitPaise: revenue - costs,
+      /** Said out loud, because a margin that quietly excludes things is a margin nobody can use. */
+      excludes: ['overheads not tagged to this booking', 'promotion spend'],
+    };
+  }
+
   // ------------------------------------------------------------ the expense book
 
   async listExpenses(vendorId: string, opts: { from: string; to: string; category?: string; page: number; pageSize: number }) {

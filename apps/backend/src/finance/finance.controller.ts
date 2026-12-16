@@ -125,6 +125,15 @@ export class PartnerFinanceController {
     return this.finance.receivables(await this.vendor(auth));
   }
 
+  /**
+   * What one booking made, after what it cost — the report `vendor_expenses.booking_id` was always
+   * being collected for and nothing ever read.
+   */
+  @Get('bookings/:id/profit')
+  async bookingProfit(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.finance.bookingProfit(await this.vendor(auth), id);
+  }
+
   /** STEP 5 — every rupee that moved, newest first, filtered and paged. */
   @Get('transactions')
   async transactions(@Auth() auth: AuthContext, @Query() query: LedgerQuery) {

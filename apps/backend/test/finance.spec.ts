@@ -102,6 +102,79 @@ describe('vendor finance (Phase F)', () => {
   const addExpense = (body: object, tok = token) => as(tok).post('/v1/partner/finance/expenses', body);
   const SPEND = { category: 'fuel', amountPaise: 500_000, spentOn: todayIst() };
 
+  const profitOf = async (bookingId: string, tok = token) =>
+    (await as(tok).get(`/v1/partner/finance/bookings/${bookingId}/profit`).expect(200)).body;
+
+  /**
+   * `vendor_expenses.booking_id` has been written and indexed since Phase F and nothing ever read
+   * it back: a vendor could tag the lorry diesel to the Sharma wedding and then had no way to ask
+   * what the Sharma wedding came to.
+   */
+  describe('what one booking came to', () => {
+    it('is the price less tax and commission, before anybody has tagged a cost to it', async () => {
+      const id = await booking(inDays(-3));
+      const b = await row(id);
+      const p = await profitOf(id);
+
+      expect(p).toMatchObject({ bookingId: id, counted: true, status: 'confirmed' });
+      expect(p.revenue.netPaise).toBe(b.amount_paise - b.tax_paise);
+      expect(p.costs.commissionPaise).toBe(b.commission_paise);
+      expect(p.costs.expensesPaise).toBe(0);
+      expect(p.profitPaise).toBe(b.amount_paise - b.tax_paise - b.commission_paise);
+    });
+
+    it('takes off the costs the vendor tagged to it, and nothing they tagged elsewhere', async () => {
+      const mine = await booking(inDays(-3));
+      const other = await booking(inDays(-4));
+      const before = (await profitOf(mine)).profitPaise;
+
+      await addExpense({ ...SPEND, bookingId: mine, amountPaise: 120_000 }).expect(201);
+      // Tagged to the other job, and to no job at all: neither may touch this booking's margin.
+      await addExpense({ ...SPEND, bookingId: other, amountPaise: 300_000 }).expect(201);
+      await addExpense({ ...SPEND, amountPaise: 900_000 }).expect(201);
+
+      const p = await profitOf(mine);
+      expect(p.costs).toMatchObject({ expensesPaise: 120_000, expenses: 1 });
+      expect(p.profitPaise).toBe(before - 120_000);
+      // Godown rent is nobody's booking in particular, and is not divided by any rule this code picks.
+      expect(p.excludes).toContain('overheads not tagged to this booking');
+    });
+
+    it('counts an extra charge the customer agreed to, and not one they were only asked for', async () => {
+      const id = await booking(inDays(-3));
+      const before = (await profitOf(id)).profitPaise;
+      const charge = (await t.db.one<{ id: string }>(
+        t.db,
+        `INSERT INTO booking_charges (booking_id, kind, description, qty, amount_paise, created_by)
+         VALUES ($1, 'other', 'Extra hour', 1, 50000, (SELECT customer_id FROM bookings WHERE id = $1)) RETURNING id`,
+        [id],
+      ))!;
+      expect((await profitOf(id)).profitPaise).toBe(before);
+
+      await t.db.query(`UPDATE booking_charges SET status = 'accepted' WHERE id = $1`, [charge.id]);
+      const p = await profitOf(id);
+      expect(p.revenue).toMatchObject({ extraChargesPaise: 50_000, extraCharges: 1 });
+      expect(p.profitPaise).toBe(before + 50_000);
+    });
+
+    /** A job that never happened has no margin, rather than a profit on something cancelled. */
+    it('is zero on a booking that never became money', async () => {
+      const id = await booking(inDays(-3));
+      await t.db.query(`UPDATE bookings SET status = 'cancelled_by_customer' WHERE id = $1`, [id]);
+      const p = await profitOf(id);
+      expect(p).toMatchObject({ counted: false, profitPaise: 0 });
+      expect(p.revenue.netPaise).toBe(0);
+      expect(p.costs.commissionPaise).toBe(0);
+    });
+
+    it('is not another vendor’s to read', async () => {
+      const id = await booking(inDays(-3));
+      const rival = await makeVendor('9855555555', 'Rival DJ');
+      await as(rival.token).get(`/v1/partner/finance/bookings/${id}/profit`).expect(404);
+      await t.http().get(`/v1/partner/finance/bookings/${id}/profit`).expect(401);
+    });
+  });
+
   // ------------------------------------------------------------------ income
 
   describe('what counts as income', () => {
