@@ -628,7 +628,9 @@ describe('Adding an expense', () => {
 
     fireEvent.press(await screen.findByTestId('expense-delete'));
     expect(await screen.findByText('Delete this expense?')).toBeTruthy();
-    expect(screen.getByText('Your profit for that month will go back up by ₹2,000.')).toBeTruthy();
+    // Waited for rather than read on the same tick: the dialog's title and the sentence under it
+    // do not always land in one render, and this test failed roughly two runs in three on that.
+    expect(await screen.findByText('Your profit for that month will go back up by ₹2,000.')).toBeTruthy();
 
     fireEvent.press(screen.getByTestId('confirm-yes'));
     await waitFor(() => expect(del).toHaveBeenCalledWith('/v1/partner/finance/expenses/e1'));

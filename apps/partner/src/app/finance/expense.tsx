@@ -179,7 +179,10 @@ export default function ExpenseFormScreen() {
           />
         </Card>
 
-        {editing ? (
+        {/* Only once the row is actually loaded. `editing` is true the moment the screen opens with
+            an id, so offering Delete before the book has arrived let a vendor be asked "your profit
+            will go back up by ₹0" — the fallback, not their money. */}
+        {editing && existing ? (
           <Button kind="dangerOutline" testID="expense-delete" label={t('finance.expenses.remove')} loading={remove.isPending} onPress={() => void askRemove()} />
         ) : null}
       </View>
