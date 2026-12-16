@@ -11,11 +11,13 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { AppError } from '../common/errors';
 import { Db, Queryable } from '../db/db.service';
 import { Auth, AuthGuard } from '../auth/auth.guard';
 import type { AuthContext } from '../auth/token.service';
+import { CloudinaryService } from '../media/cloudinary.service';
+import { SignedPhotoDto } from '../media/signed-photo.dto';
 
 /** Paise, not rupees, like every other amount in this codebase. ₹1 crore is plenty for one line. */
 const MAX_PAISE = 1_000_000_000;
@@ -42,6 +44,13 @@ class ExpenseDto {
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'spentOn must look like 2027-03-10' }) spentOn?: string;
   @IsOptional() @IsUUID() vendorId?: string;
   @IsOptional() @IsString() @MaxLength(500) note?: string;
+  /**
+   * A photo of the slip. `null` takes the existing one off; leaving it out changes nothing.
+   *
+   * It must be the customer's own upload — the server checks Cloudinary's signed reply against
+   * their own folder, so an id copied from somewhere else is refused rather than stored.
+   */
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @ValidateNested() @Type(() => SignedPhotoDto) receipt?: SignedPhotoDto | null;
 }
 
 class UpdateExpenseDto extends ExpenseDto {
@@ -84,7 +93,23 @@ const STARTER_TASKS: Array<{ title: string; category: string; priority: 'low' | 
 @UseGuards(AuthGuard)
 @Controller('v1')
 export class PlanningController {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly cloudinary: CloudinaryService,
+  ) {}
+
+  /**
+   * The public id to store for a receipt, or null to clear it.
+   *
+   * `customerEvidenceIds` is Phase E's check, reused rather than copied: the photo must sit in this
+   * customer's own folder and carry Cloudinary's signature for it. One photo, because a receipt is
+   * one piece of paper and a second photo of the same slip is a correction.
+   */
+  private receiptId(userId: string, receipt: SignedPhotoDto | null | undefined): string | null | undefined {
+    if (receipt === undefined) return undefined;
+    if (receipt === null) return null;
+    return this.cloudinary.customerEvidenceIds(userId, [receipt], 1)[0] ?? null;
+  }
 
   /**
    * The event, if it is this customer's. Every endpoint starts here, and the error is the same
@@ -249,7 +274,8 @@ export class PlanningController {
     const { rows } = await this.db.query(
       `SELECT e.id, e.title, e.category_id AS "categoryId", c.name AS "categoryName",
               e.estimated_paise::text AS "estimatedPaise", e.actual_paise::text AS "actualPaise", e.paid_paise::text AS "paidPaise",
-              to_char(e.spent_on, 'YYYY-MM-DD') AS "spentOn", e.vendor_id AS "vendorId", e.booking_id AS "bookingId", e.note
+              to_char(e.spent_on, 'YYYY-MM-DD') AS "spentOn", e.vendor_id AS "vendorId", e.booking_id AS "bookingId", e.note,
+              e.receipt_photo_id AS "receiptPhotoId"
          FROM event_expenses e LEFT JOIN event_budget_categories c ON c.id = e.category_id
         WHERE e.event_id = $1
         ORDER BY e.created_at DESC LIMIT $2 OFFSET $3`,
@@ -272,13 +298,14 @@ export class PlanningController {
       await this.checkCategory(client, id, body.categoryId);
       this.checkMoney(body);
       const { rows } = await client.query(
-        `INSERT INTO event_expenses (event_id, category_id, title, estimated_paise, actual_paise, paid_paise, spent_on, vendor_id, note)
-         VALUES ($1, $2, btrim($3), $4, $5, $6, $7, $8, $9)
+        `INSERT INTO event_expenses (event_id, category_id, title, estimated_paise, actual_paise, paid_paise, spent_on, vendor_id, note, receipt_photo_id)
+         VALUES ($1, $2, btrim($3), $4, $5, $6, $7, $8, $9, $10)
          RETURNING id, title, category_id AS "categoryId", estimated_paise::text AS "estimatedPaise",
                    actual_paise::text AS "actualPaise", paid_paise::text AS "paidPaise",
-                   to_char(spent_on, 'YYYY-MM-DD') AS "spentOn", vendor_id AS "vendorId", note`,
+                   to_char(spent_on, 'YYYY-MM-DD') AS "spentOn", vendor_id AS "vendorId", note,
+                   receipt_photo_id AS "receiptPhotoId"`,
         [id, body.categoryId ?? null, body.title, body.estimatedPaise ?? 0, body.actualPaise ?? 0, body.paidPaise ?? 0,
-          body.spentOn ?? null, body.vendorId ?? null, body.note ?? null],
+          body.spentOn ?? null, body.vendorId ?? null, body.note ?? null, this.receiptId(auth.userId, body.receipt) ?? null],
       );
       return rows[0];
     });
@@ -315,14 +342,16 @@ export class PlanningController {
             paid_paise = COALESCE($7::bigint, paid_paise),
             spent_on = CASE WHEN $8::boolean THEN $9::date ELSE spent_on END,
             note = CASE WHEN $10::boolean THEN $11::text ELSE note END,
+            receipt_photo_id = CASE WHEN $12::boolean THEN $13::text ELSE receipt_photo_id END,
             updated_at = now()
           WHERE id = $1
          RETURNING id, title, category_id AS "categoryId", estimated_paise::text AS "estimatedPaise",
                    actual_paise::text AS "actualPaise", paid_paise::text AS "paidPaise",
-                   to_char(spent_on, 'YYYY-MM-DD') AS "spentOn", note`,
+                   to_char(spent_on, 'YYYY-MM-DD') AS "spentOn", note, receipt_photo_id AS "receiptPhotoId"`,
         [expenseId, body.title ?? null, body.categoryId !== undefined, body.categoryId ?? null,
           body.estimatedPaise ?? null, body.actualPaise ?? null, body.paidPaise ?? null,
-          body.spentOn !== undefined, body.spentOn ?? null, body.note !== undefined, body.note ?? null],
+          body.spentOn !== undefined, body.spentOn ?? null, body.note !== undefined, body.note ?? null,
+          body.receipt !== undefined, this.receiptId(auth.userId, body.receipt) ?? null],
       );
       return rows[0];
     });

@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime, type Booking, type DamageReport } from '@eventseva/app-shared';
+import { formatDateTime, type Booking, type DamageReport, type SignedPhoto } from '@eventseva/app-shared';
 import { api } from '../lib/api';
 import { errorText } from '../lib/errors';
 import { LicencePhotoError, pickAndUploadAnswerPhoto } from '../lib/licencePhoto';
@@ -26,12 +26,6 @@ export const damageKey = (bookingId: string) => ['damage', bookingId] as const;
 /** `MAX_PHOTOS` in DamageService — one piece of evidence carries at most ten. */
 const MAX_PHOTOS = 10;
 
-/** Cloudinary's signed reply, in the shape the API's `SignedPhotoDto` expects. */
-interface SignedPhoto {
-  publicId: string;
-  version: number;
-  signature: string;
-}
 
 const TONE: Record<DamageReport['status'], StatusTone> = {
   open: 'peach',

@@ -7,6 +7,7 @@
 // twice, and must fall to zero when it is cancelled.
 import { todayIst } from '../src/bookings/booking.rules';
 import { BookingsService } from '../src/bookings/bookings.service';
+import { signParams } from '../src/media/cloudinary.service';
 import { createTestApp, TestApp } from './helpers';
 
 describe('event planning', () => {
@@ -108,6 +109,80 @@ describe('event planning', () => {
       const second = (await as(c.token).get(`/v1/events/${c.eventId}/expenses?page=2`).expect(200)).body;
       expect(second.items).toHaveLength(5);
       expect(second.hasMore).toBe(false);
+    });
+  });
+
+  /**
+   * The one thing people actually do with a wedding expense is photograph the slip, and Phase A
+   * gave them a budget book with nothing to pin to it.
+   */
+  describe('the receipt on an expense', () => {
+    /** What Cloudinary returns for an upload signed with the test secret, in a customer's folder. */
+    const signed = (userId: string, name = 'slip') => {
+      const publicId = `eventseva/customers/${userId}/answers/${name}`;
+      return { publicId, version: 1, signature: signParams({ public_id: publicId, version: 1 }, 'test-secret') };
+    };
+    const userIdOf = async (phone: string) =>
+      (await t.db.one<{ id: string }>(t.db, 'SELECT id FROM users WHERE phone = $1', [phone]))!.id;
+
+    it('is attached when the expense is written down, and comes back with it', async () => {
+      const c = await customer('9811111111');
+      const me = await userIdOf('+919811111111');
+      const e = (await as(c.token).post(`/v1/events/${c.eventId}/expenses`, {
+        title: 'Halwai', actualPaise: 40_000, receipt: signed(me),
+      }).expect(201)).body;
+      expect(e.receiptPhotoId).toBe(`eventseva/customers/${me}/answers/slip`);
+
+      const list = (await as(c.token).get(`/v1/events/${c.eventId}/expenses`).expect(200)).body;
+      expect(list.items[0].receiptPhotoId).toBe(e.receiptPhotoId);
+    });
+
+    it('can be added later, replaced, and taken off again', async () => {
+      const c = await customer('9811111111');
+      const me = await userIdOf('+919811111111');
+      const e = (await as(c.token).post(`/v1/events/${c.eventId}/expenses`, { title: 'Halwai', actualPaise: 40_000 }).expect(201)).body;
+      expect(e.receiptPhotoId).toBeNull();
+
+      const added = (await as(c.token).patch(`/v1/expenses/${e.id}`, { receipt: signed(me, 'first') }).expect(200)).body;
+      expect(added.receiptPhotoId).toMatch(/first$/);
+      // A second photo of the same slip is a correction, so it replaces rather than piles up.
+      const replaced = (await as(c.token).patch(`/v1/expenses/${e.id}`, { receipt: signed(me, 'second') }).expect(200)).body;
+      expect(replaced.receiptPhotoId).toMatch(/second$/);
+
+      const cleared = (await as(c.token).patch(`/v1/expenses/${e.id}`, { receipt: null }).expect(200)).body;
+      expect(cleared.receiptPhotoId).toBeNull();
+    });
+
+    /** Leaving the field out is not the same as sending null, and must not wipe the photo. */
+    it('survives an edit that does not mention it', async () => {
+      const c = await customer('9811111111');
+      const me = await userIdOf('+919811111111');
+      const e = (await as(c.token).post(`/v1/events/${c.eventId}/expenses`, { title: 'Halwai', receipt: signed(me) }).expect(201)).body;
+      const after = (await as(c.token).patch(`/v1/expenses/${e.id}`, { title: 'Halwai — final' }).expect(200)).body;
+      expect(after.receiptPhotoId).toBe(e.receiptPhotoId);
+    });
+
+    /** Without this a customer could point their expense at a file that is not theirs. */
+    it('refuses a photo from somebody else’s folder', async () => {
+      const mine = await customer('9811111111');
+      const stranger = await userIdOf('+919811111111');
+      const other = await customer('9822222222');
+      const theirs = await userIdOf('+919822222222');
+      expect(stranger).not.toBe(theirs);
+
+      const err = (await as(mine.token).post(`/v1/events/${mine.eventId}/expenses`, {
+        title: 'Halwai', receipt: signed(theirs),
+      }).expect(403)).body.error;
+      expect(err.code).toBe('UPLOAD_INVALID');
+      expect((await t.db.query('SELECT 1 FROM event_expenses')).rowCount).toBe(0);
+      expect(other.eventId).toBeTruthy();
+    });
+
+    it('refuses an id that Cloudinary never signed', async () => {
+      const c = await customer('9811111111');
+      const me = await userIdOf('+919811111111');
+      const forged = { publicId: `eventseva/customers/${me}/answers/slip`, version: 1, signature: 'a'.repeat(40) };
+      await as(c.token).post(`/v1/events/${c.eventId}/expenses`, { title: 'Halwai', receipt: forged }).expect(403);
     });
   });
 

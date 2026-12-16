@@ -39,7 +39,7 @@ const budgetOf = (over: Partial<BudgetSummary> = {}): BudgetSummary => ({
 const expenseOf = (over: Partial<Expense> = {}): Expense => ({
   id: 'x1', title: 'Shamiyana', categoryId: 'c1', categoryName: 'Tent',
   estimatedPaise: 4_000_00, actualPaise: 4_500_00, paidPaise: 1_000_00,
-  spentOn: '2027-03-01', vendorId: null, bookingId: null, fromBooking: false, note: null,
+  spentOn: '2027-03-01', vendorId: null, bookingId: null, fromBooking: false, note: null, receiptPhotoId: null,
   ...over,
 });
 

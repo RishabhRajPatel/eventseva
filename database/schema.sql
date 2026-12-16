@@ -1824,11 +1824,13 @@ CREATE TABLE public.event_expenses (
     note text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    receipt_photo_id text,
     CONSTRAINT event_expenses_actual_paise_check CHECK ((actual_paise >= 0)),
     CONSTRAINT event_expenses_estimated_paise_check CHECK ((estimated_paise >= 0)),
     CONSTRAINT event_expenses_note_check CHECK (((note IS NULL) OR (length(note) <= 500))),
     CONSTRAINT event_expenses_paid_paise_check CHECK ((paid_paise >= 0)),
     CONSTRAINT event_expenses_paid_within_actual CHECK ((paid_paise <= GREATEST(actual_paise, estimated_paise))),
+    CONSTRAINT event_expenses_receipt_photo_id_check CHECK (((receipt_photo_id IS NULL) OR (length(receipt_photo_id) <= 255))),
     CONSTRAINT event_expenses_title_check CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 120)))
 );
 
@@ -1855,6 +1857,12 @@ COMMENT ON COLUMN public.event_expenses.actual_paise IS 'What it actually came t
 --
 
 COMMENT ON COLUMN public.event_expenses.paid_paise IS 'How much of it has been handed over so far.';
+
+--
+-- Name: COLUMN event_expenses.receipt_photo_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.event_expenses.receipt_photo_id IS 'Cloudinary public id of the receipt photo, in the customer''s own private folder. NULL means none attached.';
 
 --
 -- Name: event_tasks; Type: TABLE; Schema: public; Owner: -

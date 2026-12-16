@@ -2097,11 +2097,13 @@ Planned and real spending against an event. A row with booking_id mirrors a real
 | `note` | text |  |  |  |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `receipt_photo_id` | text |  |  | Cloudinary public id of the receipt photo, in the customer's own private folder. NULL means none attached. |
 
 <details><summary>Rules and indexes</summary>
 
 - Check: `CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 120)))`
 - Check: `CHECK (((note IS NULL) OR (length(note) <= 500)))`
+- Check: `CHECK (((receipt_photo_id IS NULL) OR (length(receipt_photo_id) <= 255)))`
 - Check: `CHECK ((actual_paise >= 0))`
 - Check: `CHECK ((estimated_paise >= 0))`
 - Check: `CHECK ((paid_paise <= GREATEST(actual_paise, estimated_paise)))`

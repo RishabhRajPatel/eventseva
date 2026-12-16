@@ -1385,7 +1385,12 @@
     "paidTooMuch": "Paid cannot be more than the amount.",
     "saved": "Saved",
     "removed": "Removed",
-    "categoryExists": "This heading is already in your budget."
+    "categoryExists": "This heading is already in your budget.",
+    "receiptAttach": "Attach the receipt",
+    "receiptReplace": "Replace the receipt",
+    "receiptRemove": "Remove the receipt",
+    "receiptTooBig": "That photo is too large. Try a smaller one.",
+    "receiptFailed": "The photo could not be uploaded. Check your connection and try again."
   },
   "checklist": {
     "title": "Checklist",

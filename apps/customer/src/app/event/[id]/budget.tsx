@@ -17,6 +17,8 @@ import { AppText } from '../../../components/AppText';
 import { Button } from '../../../components/Button';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { TextField } from '../../../components/Form';
+import type { SignedPhoto } from '@eventseva/app-shared';
+import { LicencePhotoError, pickAndUploadAnswerPhoto } from '../../../lib/licencePhoto';
 import { Screen, ScreenHeader } from '../../../components/Screen';
 import { Sheet } from '../../../components/Sheet';
 import { Bone, SkeletonGroup } from '../../../components/Skeleton';
@@ -286,7 +288,10 @@ function ExpenseSheet({
   categories: BudgetSummary['categories'];
   busy: boolean;
   onClose: () => void;
-  onSubmit: (body: { title: string; categoryId?: string; estimatedPaise?: number; actualPaise?: number; paidPaise?: number; note?: string }) => void;
+  onSubmit: (body: {
+    title: string; categoryId?: string; estimatedPaise?: number; actualPaise?: number; paidPaise?: number; note?: string;
+    receipt?: SignedPhoto | null;
+  }) => void;
 }) {
   const { t } = useTranslation();
   const [title, setTitle] = useState('');
@@ -294,6 +299,13 @@ function ExpenseSheet({
   const [actual, setActual] = useState('');
   const [paid, setPaid] = useState('');
   const [categoryId, setCategoryId] = useState<string | undefined>();
+  /**
+   * `undefined` leaves whatever is on the row alone, a photo replaces it, `null` takes it off —
+   * the same three-way the API takes, so the form never has to guess what "no change" means.
+   */
+  const [receipt, setReceipt] = useState<SignedPhoto | null | undefined>();
+  const [attaching, setAttaching] = useState(false);
+  const [receiptProblem, setReceiptProblem] = useState<string | null>(null);
 
   // Fill the form from whatever is being edited, once per opening.
   const key = `${visible}:${expense?.id ?? 'new'}`;
@@ -303,7 +315,26 @@ function ExpenseSheet({
     setActual(toRupeeText(expense?.actualPaise));
     setPaid(toRupeeText(expense?.paidPaise));
     setCategoryId(expense?.categoryId ?? undefined);
+    setReceipt(undefined);
+    setReceiptProblem(null);
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // What the row holds, unless this opening has changed it.
+  const hasReceipt = receipt === undefined ? !!expense?.receiptPhotoId : receipt !== null;
+
+  async function attachReceipt() {
+    if (attaching) return;
+    setReceiptProblem(null);
+    setAttaching(true);
+    try {
+      const photo = await pickAndUploadAnswerPhoto();
+      if (photo) setReceipt({ publicId: photo.publicId, version: photo.version, signature: photo.signature });
+    } catch (e) {
+      setReceiptProblem(e instanceof LicencePhotoError && e.code === 'FILE_TOO_BIG' ? t('budget.receiptTooBig') : t('budget.receiptFailed'));
+    } finally {
+      setAttaching(false);
+    }
+  }
 
   // The amounts on a booking's line are maintained from the booking itself; the server answers 409
   // if they are sent. Locking the three money fields says why, instead of letting the save fail.
@@ -331,6 +362,21 @@ function ExpenseSheet({
         {moneyLocked && (
           <AppText size="xs" color={c.textMuted}>{t('budget.fromBookingNote')}</AppText>
         )}
+        {/* The slip the halwai gave you, kept with the line it is for. */}
+        <View style={{ gap: space.xs }}>
+          <Button
+            testID="expense-receipt"
+            label={hasReceipt ? t('budget.receiptReplace') : t('budget.receiptAttach')}
+            variant="outline"
+            icon="camera"
+            disabled={attaching}
+            onPress={attachReceipt}
+          />
+          {hasReceipt && (
+            <Button testID="expense-receipt-remove" label={t('budget.receiptRemove')} variant="ghost" onPress={() => setReceipt(null)} />
+          )}
+          {receiptProblem ? <AppText size="xs" color={c.danger}>{receiptProblem}</AppText> : null}
+        </View>
         {categories.length > 0 && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.xs }}>
             {categories.map((cat) => (
@@ -350,13 +396,14 @@ function ExpenseSheet({
           onPress={() =>
             onSubmit(
               moneyLocked
-                ? { title: title.trim(), categoryId }
+                ? { title: title.trim(), categoryId, ...(receipt === undefined ? {} : { receipt }) }
                 : {
                     title: title.trim(),
                     categoryId,
                     estimatedPaise: toPaise(estimated) ?? 0,
                     actualPaise: toPaise(actual) ?? 0,
                     paidPaise,
+                    ...(receipt === undefined ? {} : { receipt }),
                   },
             )
           }

@@ -43,6 +43,7 @@ import {
   type Slot,
   type VendorCard,
   type VendorDetail,
+  type SignedPhoto,
 } from '@eventseva/app-shared';
 import i18n from '../i18n';
 import { API_URL, CITY } from './config';
@@ -347,6 +348,8 @@ export interface Expense {
   /** A booking's shadow: shown, but its money is not editable here. */
   fromBooking: boolean;
   note: string | null;
+  /** Cloudinary public id of the receipt photo, or null when none is attached. */
+  receiptPhotoId: string | null;
 }
 
 export interface ExpenseInput {
@@ -357,6 +360,8 @@ export interface ExpenseInput {
   paidPaise?: number;
   spentOn?: string;
   note?: string;
+  /** A photo replaces whatever is there; `null` takes it off; leaving it out changes nothing. */
+  receipt?: SignedPhoto | null;
 }
 
 export interface ChecklistTask {

@@ -1782,6 +1782,18 @@ export interface FinanceReconciliation {
 }
 
 /** One write to the expense book. Append-only, and it outlives the row it describes. */
+/**
+ * Cloudinary's signed upload reply, in the shape the API's `SignedPhotoDto` expects.
+ *
+ * The signature is the whole point: the server re-computes it, so a client can only ever point at
+ * a file it really did upload into its own folder.
+ */
+export interface SignedPhoto {
+  publicId: string;
+  version: number;
+  signature: string;
+}
+
 export interface ExpenseEvent {
   id: number;
   expenseId: string;

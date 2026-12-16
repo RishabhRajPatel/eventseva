@@ -1385,7 +1385,12 @@
     "paidTooMuch": "दिया गया रक़म से ज़्यादा नहीं हो सकता।",
     "saved": "सेव हो गया",
     "removed": "हटा दिया",
-    "categoryExists": "यह मद पहले से आपके बजट में है।"
+    "categoryExists": "यह मद पहले से आपके बजट में है।",
+    "receiptAttach": "रसीद लगाएँ",
+    "receiptReplace": "रसीद बदलें",
+    "receiptRemove": "रसीद हटाएँ",
+    "receiptTooBig": "यह फ़ोटो बहुत बड़ी है। छोटी फ़ोटो चुनें।",
+    "receiptFailed": "फ़ोटो अपलोड नहीं हो सकी। कनेक्शन जाँचकर फिर कोशिश करें।"
   },
   "checklist": {
     "title": "चेकलिस्ट",
