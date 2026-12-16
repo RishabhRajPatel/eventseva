@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { todayIst, type DeliveryRun, type RunKind } from '@eventseva/app-shared';
+import { formatClock, formatDay, todayIst, type DeliveryRun, type Language, type RunKind } from '@eventseva/app-shared';
 import { api } from '../../lib/api';
 import { errorText } from '../../lib/errors';
 import { checkWindow, invalidateDeliveries, runKindLabel, useDelivery, useDrivers, useResources } from '../../lib/delivery';
@@ -17,6 +17,24 @@ import { Notice } from '../../components/Notice';
 import { Screen } from '../../components/Screen';
 import { Segmented } from '../../components/Segmented';
 import { Txt } from '../../components/Txt';
+import { useLang } from '../../hooks/useLang';
+
+/** 06:00 to 23:30 every half hour, India time — the same set the customer app offers. */
+const HALF_HOURS = Array.from({ length: 36 }, (_, i) => `${String(6 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
+
+/** Today and the three weeks after it, which is every delivery a tent house schedules by hand. */
+const NEXT_DAYS = Array.from({ length: 22 }, (_, i) => {
+  const d = new Date(`${todayIst()}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + i);
+  return d.toISOString().slice(0, 10);
+});
+
+/** "Today" and "Tomorrow" by name, everything after that by date. */
+function dayChipLabel(t: (k: string) => string, day: string, lang: Language) {
+  if (day === NEXT_DAYS[0]) return t('delivery.today');
+  if (day === NEXT_DAYS[1]) return t('delivery.tomorrow');
+  return formatDay(day, lang);
+}
 
 /** A date box and a time box, kept as text so a half-typed date is not thrown away mid-keystroke. */
 const toMoment = (day: string, hhmm: string): Date | null => {
@@ -34,6 +52,7 @@ const toMoment = (day: string, hhmm: string): Date | null => {
  */
 export default function ScheduleDeliveryScreen() {
   const { t } = useTranslation();
+  const lang = useLang();
   const qc = useQueryClient();
   const { bookingId, kind: kindParam, retryOf, editOf } = useLocalSearchParams<{
     bookingId: string; kind?: RunKind; retryOf?: string; editOf?: string;
@@ -156,16 +175,33 @@ export default function ScheduleDeliveryScreen() {
         <Card>
           <CardHeader title={t('delivery.window')} />
           <Txt size="sm" color={c.textMuted}>{t('delivery.windowHint')}</Txt>
-          <Field testID="schedule-day" label={t('delivery.day')} value={day} onChangeText={setDay} placeholder="2026-12-01" maxLength={10} keyboardType="numbers-and-punctuation" />
-          <View style={{ flexDirection: 'row', gap: space.md }}>
-            <View style={{ flex: 1 }}>
-              <Field testID="schedule-from" label={t('delivery.from')} value={from} onChangeText={setFrom} placeholder="08:00" maxLength={5} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Field testID="schedule-to" label={t('delivery.to')} value={to} onChangeText={setTo} placeholder="11:00" maxLength={5}
-                error={submitted && windowError ? t(`delivery.windowError.${windowError}`) : null} />
-            </View>
-          </View>
+          {/* Tapped, not typed. The box stays underneath for a date further out than the chips
+              reach — a wedding two months away is rare but real, and a picker that cannot express
+              it would be worse than the typing it replaced. */}
+          <Txt variant="bold" size="sm">{t('delivery.day')}</Txt>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+            {NEXT_DAYS.map((d) => (
+              <ChoiceChip key={d} testID={`day-${d}`} label={dayChipLabel(t, d, lang)} selected={day === d} onPress={() => setDay(d)} />
+            ))}
+          </ScrollView>
+          <Field testID="schedule-day" label={t('delivery.dayOther')} value={day} onChangeText={setDay} placeholder="2026-12-01" maxLength={10} keyboardType="numbers-and-punctuation" />
+
+          {/* A time is one of thirty-six, so here the chips replace typing outright. */}
+          <Txt variant="bold" size="sm">{t('delivery.from')}</Txt>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+            {HALF_HOURS.map((h) => (
+              <ChoiceChip key={h} testID={`from-${h}`} label={formatClock(h)} selected={from === h} onPress={() => setFrom(h)} />
+            ))}
+          </ScrollView>
+          <Txt variant="bold" size="sm">{t('delivery.to')}</Txt>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+            {HALF_HOURS.map((h) => (
+              <ChoiceChip key={h} testID={`to-${h}`} label={formatClock(h)} selected={to === h} onPress={() => setTo(h)} />
+            ))}
+          </ScrollView>
+          {submitted && windowError ? (
+            <Txt size="sm" color={c.danger} testID="window-error">{t(`delivery.windowError.${windowError}`)}</Txt>
+          ) : null}
         </Card>
 
         <Card>

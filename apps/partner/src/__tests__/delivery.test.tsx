@@ -344,12 +344,14 @@ describe('a trip', () => {
     await renderScreen(<ScheduleDeliveryScreen />);
 
     await waitFor(() => expect(screen.getByTestId('schedule-day').props.value).toBe('2026-12-01'));
-    expect(screen.getByTestId('schedule-from').props.value).toBe('08:00');
-    expect(screen.getByTestId('schedule-to').props.value).toBe('11:00');
     expect(screen.getByTestId('schedule-instructions').props.value).toBe('Back gate');
+    // The times are chips now rather than boxes, so "filled in from the trip" means the right two
+    // are already selected.
+    expect(screen.getByTestId('from-08:00').props.accessibilityState?.selected).toBe(true);
+    expect(screen.getByTestId('to-11:00').props.accessibilityState?.selected).toBe(true);
 
-    fireEvent.changeText(screen.getByTestId('schedule-to'), '13:00');
-    await waitFor(() => expect(screen.getByTestId('schedule-to').props.value).toBe('13:00'));
+    fireEvent.press(screen.getByTestId('to-13:00'));
+    await waitFor(() => expect(screen.getByTestId('to-13:00').props.accessibilityState?.selected).toBe(true));
     fireEvent.press(screen.getByTestId('schedule-save'));
 
     await waitFor(() => expect(api.patch).toHaveBeenCalled());
