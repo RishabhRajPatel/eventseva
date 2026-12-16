@@ -329,6 +329,30 @@ describe('delivery, dispatch and pickup', () => {
       expect(callerTracker({ ip: '203.0.113.9', headers: { authorization: 'Basic nonsense' } })).toBe('ip:203.0.113.9');
     });
 
+    /**
+     * The hole this used to have: keyed on the token, a phone grinding through codes only had to
+     * refresh between runs to get a fresh twenty — the cheapest possible thing for it to do. The
+     * budget belongs to the driver, so it has to survive the credential being replaced.
+     */
+    it('keeps one budget across a token refresh, and still separates two drivers', () => {
+      const jwt = (claims: object) =>
+        `${Buffer.from(JSON.stringify({ alg: 'HS256' })).toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.sig`;
+      const bearer = (token: string) => ({ ip: '203.0.113.9', headers: { authorization: `Bearer ${token}` } });
+
+      // Same driver, same session, a refreshed token: a different credential, one budget.
+      const before = bearer(jwt({ sub: 'driver-ramesh', sid: 'session-1', app: 'partner' }));
+      const after = bearer(jwt({ sub: 'driver-ramesh', sid: 'session-2', app: 'partner' }));
+      expect(callerTracker(before)).toBe(callerTracker(after));
+
+      // A different driver is still a different budget.
+      expect(callerTracker(before)).not.toBe(callerTracker(bearer(jwt({ sub: 'driver-suresh', sid: 'session-3', app: 'partner' }))));
+
+      // Anything that is not a readable JWT falls back to hashing the token rather than throwing.
+      expect(callerTracker(bearer('not.a.jwt'))).toMatch(/^t:/);
+      expect(callerTracker(bearer('opaque'))).toMatch(/^t:/);
+      expect(callerTracker(bearer('opaque'))).not.toContain('opaque');
+    });
+
     it('is given the manifest on the stop, but not on the list of stops', async () => {
       const ramesh = await makeDriver('Ramesh', '1111');
       const b = await booked();
