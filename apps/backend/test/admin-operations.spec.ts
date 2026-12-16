@@ -560,6 +560,46 @@ describe('admin operations (Phase G)', () => {
       expect(c.vendors).toEqual([{ id: vendorId, name: 'Raj DJ' }]);
     });
 
+    /**
+     * **Whose city?** The event's, not the vendor's.
+     *
+     * `progress.txt` carried this as an open question — "a judgement call for a vendor in one city
+     * serving an event in another" — and the service had already answered it in a comment: a
+     * Diwali offer for Prayagraj is for weddings in Prayagraj, which is what a customer reading
+     * the banner understands it to mean. Nothing pinned that down, so the next person to touch
+     * the join could have flipped it and every test would still have passed.
+     *
+     * This is the case that tells the two apart: the vendor is in Prayagraj, the wedding is in
+     * Lucknow, and the coupon is for Lucknow.
+     */
+    it('reads the city off the event, not off the vendor', async () => {
+      // Its own city, and cleaned up afterwards: `cities` is seed data that `reset()` leaves alone,
+      // so a name shared with another test is a unique violation two tests later.
+      const kanpur = (await t.db.one<{ id: number }>(t.db, `INSERT INTO cities (name, name_hi, state) VALUES ('Kanpur', 'कानपुर', 'UP') RETURNING id`))!.id;
+      await create({ cityIds: [kanpur] }).expect(201);
+
+      // The vendor stays in Prayagraj; only the event moves.
+      const event = (await as(customerToken).post('/v1/events', {
+        title: 'Shaadi', eventType: 'wedding', eventDate: inDays(40), cityId: kanpur,
+      }).expect(201)).body;
+      const id = (await as(customerToken).post('/v1/bookings', { eventId: event.id, vendorId, serviceId, slot: 'night' }).expect(201)).body.id;
+      await as(vendorToken).post(`/v1/partner/bookings/${id}/accept`).expect(200);
+
+      // Allowed: a Kanpur coupon on a Kanpur wedding, whoever is supplying it.
+      await as(customerToken).post(`/v1/bookings/${id}/coupon`, { code: 'SHAADI10' }).expect(200);
+
+      // And the other way round: the same vendor, a Prayagraj event, a Kanpur-only coupon.
+      const home = await booking({ pay: false });
+      const err = (await as(customerToken).post(`/v1/bookings/${home}/coupon`, { code: 'SHAADI10' }).expect(400)).body.error;
+      expect(err).toMatchObject({ code: 'COUPON_NOT_APPLICABLE', reason: 'city' });
+
+      // `cities` is seed data that `reset()` leaves alone, so this one has to go or it leaks into
+      // every suite after this file. The event still points at it, so clear the booking family
+      // first — which `reset()` already knows how to do.
+      await t.reset();
+      await t.db.query('DELETE FROM cities WHERE id = $1', [kanpur]);
+    });
+
     it('a city restriction keeps it out of other cities', async () => {
       const other = (await t.db.one<{ id: number }>(t.db, `INSERT INTO cities (name, name_hi, state) VALUES ('Lucknow', 'लखनऊ', 'UP') RETURNING id`))!.id;
       await create({ cityIds: [other] }).expect(201);
