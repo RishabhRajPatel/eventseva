@@ -2264,5 +2264,10 @@
     "profit": "Left with you",
     "note": "Only the costs you tagged to this booking. Godown rent and promotion are not counted here.",
     "noCosts": "Tag a cost to this booking in your expense book to see it counted here."
+  },
+  "driverMode": {
+    "title": "You also drive",
+    "body": "Your delivery stops are in driver mode.",
+    "cta": "Open driver mode"
   }
 }

@@ -23,11 +23,16 @@ jest.mock('../lib/api', () => ({
   api: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), put: jest.fn(), delete: jest.fn() },
   onSessionEnded: jest.fn(),
 }));
+// The picker and the upload are the two things these screens do that a test machine cannot.
+jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn() }));
+jest.mock('../lib/upload', () => ({ ...jest.requireActual('../lib/upload'), uploadEvidencePhoto: jest.fn() }));
 
 const get = api.get as jest.Mock;
 const post = api.post as jest.Mock;
 const del = api.delete as jest.Mock;
 const params = expoRouterMock.useLocalSearchParams as jest.Mock;
+const pickImage = jest.requireMock('expo-image-picker').launchImageLibraryAsync as jest.Mock;
+const uploadPhoto = jest.requireMock('../lib/upload').uploadEvidencePhoto as jest.Mock;
 
 const run = (over: Partial<DeliveryRun> = {}): DeliveryRun => ({
   id: 'r1',
@@ -415,6 +420,29 @@ describe('driver mode', () => {
     // A driver carrying chairs has no business with what the customer paid for them, and the
     // server's driver copy carries no money for the screen to show even by accident.
     expect(screen.queryByText(/₹/)).toBeNull();
+  });
+
+  /**
+   * The API has taken photos on the confirm route all along; only this screen never offered them,
+   * so a disputed handover had the vendor's loading-bay pictures and nothing from the doorstep.
+   */
+  it('sends what the driver photographed at the gate', async () => {
+    routeGets({ '/v1/driver/tasks/r1': task() });
+    post.mockResolvedValue(task({ status: 'delivered' }));
+    pickImage.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///gate.jpg', fileName: 'gate.jpg', mimeType: 'image/jpeg', fileSize: 1000 }] });
+    uploadPhoto.mockResolvedValue({ publicId: 'eventseva/vendors/v1/media/gate', version: 1, signature: 'a'.repeat(40) });
+    await renderScreen(<DriverTaskScreen />);
+
+    fireEvent.press(await screen.findByTestId('gate-photos'));
+    await waitFor(() => expect(uploadPhoto).toHaveBeenCalled());
+
+    fireEvent.press(screen.getByTestId('task-confirm'));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/v1/driver/tasks/r1/confirm', {
+        lines: [{ lineId: 'l1', qty: 20 }],
+        photos: [{ publicId: 'eventseva/vendors/v1/media/gate', version: 1, signature: 'a'.repeat(40) }],
+      }),
+    );
   });
 
   /**

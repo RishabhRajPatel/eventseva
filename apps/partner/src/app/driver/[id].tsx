@@ -46,6 +46,14 @@ function Task({ task }: { task: DriverTask }) {
   const [failing, setFailing] = useState(false);
   // The lorry as it was loaded. A damage claim weeks later is argued from these.
   const { photos, uploading, add: addPhotos, full } = useEvidencePhotos();
+  /**
+   * A second, separate set for the gate.
+   *
+   * The same hook instance would carry the loading-bay photos into the handover: a driver who
+   * dispatched and delivered without leaving the screen would attach the "before" pictures to the
+   * gate record, which is the one place they would be read as "after". Two instances, two sets.
+   */
+  const gate = useEvidencePhotos();
   const step = nextStep(task);
   const lines = task.lines ?? [];
 
@@ -182,6 +190,13 @@ function Task({ task }: { task: DriverTask }) {
             <Txt size="sm" color={c.textMuted}>{t('driver.handOverHint')}</Txt>
           )}
 
+          {/* What the driver saw at the gate. The API has taken photos on this route all along;
+              only this screen never offered them, so a disputed handover had the vendor's
+              loading-bay pictures and nothing from the doorstep. */}
+          <Button kind="outline" icon="image" testID="gate-photos" loading={gate.uploading} disabled={gate.full}
+            label={gate.photos.length ? t('delivery.photosAdded', { count: gate.photos.length }) : t('delivery.addPhotos')}
+            onPress={() => void gate.add()} />
+
           <Field
             testID="task-code"
             label={`${t('handoverCode.label')} ${t('form.optional')}`}
@@ -208,8 +223,13 @@ function Task({ task }: { task: DriverTask }) {
                         return { lineId: l.id, returned: num(k.returned), damaged: num(k.damaged), missing: num(k.missing) };
                       }),
                       ...customerCode(code),
+                      ...(gate.photos.length ? { photos: gate.photos } : {}),
                     }
-                  : { lines: lines.map((l) => ({ lineId: l.id, qty: l.dispatchedQty || l.qty })), ...customerCode(code) },
+                  : {
+                      lines: lines.map((l) => ({ lineId: l.id, qty: l.dispatchedQty || l.qty })),
+                      ...customerCode(code),
+                      ...(gate.photos.length ? { photos: gate.photos } : {}),
+                    },
                 message: t('driver.done.confirm'),
               })
             }

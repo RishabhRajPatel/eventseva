@@ -77,6 +77,30 @@ describe('Home (Aaj)', () => {
     expect(router.push).toHaveBeenCalledWith('/booking/u1');
   });
 
+  /**
+   * `routeFor` only sends somebody to `/driver` when they have no business of their own, which is
+   * right for a driver who would otherwise land on "register your business". A tent-house owner who
+   * also drives their own lorry has a vendor profile, so that rule never fired for them and there
+   * was no link anywhere — their stops existed and were unreachable.
+   */
+  it('offers driver mode to a vendor who also drives, and to nobody else', async () => {
+    const base = {
+      '/v1/partner/dashboard': dashboard,
+      '/v1/partner/vendor': vendor,
+      '/v1/notifications': { items: [], hasMore: false, unreadCount: 0 },
+      '/v1/partner/bookings?status=requested': { items: [] },
+    };
+    routeApi({ ...base, '/v1/driver/me': { isDriver: false, items: [] } });
+    await renderScreen(<Home />);
+    expect(await screen.findByText('Raj DJ Sound')).toBeTruthy();
+    expect(screen.queryByTestId('open-driver-mode')).toBeNull();
+
+    routeApi({ ...base, '/v1/driver/me': { isDriver: true, items: [] } });
+    await renderScreen(<Home />);
+    await fireEvent.press(await screen.findByTestId('open-driver-mode'));
+    expect(router.push).toHaveBeenCalledWith('/driver');
+  });
+
   it('shows the offline state with Try again when there is no internet', async () => {
     routeApi({ '/v1/partner/dashboard': new ApiError(0, 'NETWORK', 'No internet') });
     await renderScreen(<Home />);
