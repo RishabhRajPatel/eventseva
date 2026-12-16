@@ -71,9 +71,9 @@ describe('admin commission (Phase G)', () => {
   };
 
   const money = async (id: string) =>
-    (await t.db.one<{ commission_paise: number; commission_rule_id: string | null }>(
+    (await t.db.one<{ commission_paise: number; commission_rule_id: string | null; amount_paise: number; advance_paise: number }>(
       t.db,
-      'SELECT commission_paise, commission_rule_id FROM bookings WHERE id = $1',
+      'SELECT commission_paise, commission_rule_id, amount_paise, advance_paise FROM bookings WHERE id = $1',
       [id],
     ))!;
 
@@ -109,14 +109,41 @@ describe('admin commission (Phase G)', () => {
       expect((await as(finance).get(`/v1/admin/commission/effective?vendorId=${vendorId}`).expect(200)).body).toMatchObject({ scope: 'vendor', percent: 5 });
     });
 
-    it('a flat fee is charged as a flat fee, and never more than the booking it comes out of', async () => {
+    /**
+     * The ceiling on a flat fee is the **advance**, not the booking.
+     *
+     * `publish` refuses a percentage above the advance percentage, "or the payout would be
+     * negative". A fixed rate had no such check anywhere and was quietly cut down to the whole
+     * booking instead — so a flat ₹50,000 rule against a ₹20,000 booking took every paisa of it
+     * and the vendor was paid nothing. Commission comes out of the advance; it can never be more
+     * than the advance, whichever kind of rate it is.
+     */
+    it('a flat fee is charged as a flat fee, and never more than the advance it comes out of', async () => {
       await rule({ scope: 'vendor', vendorId, kind: 'fixed', fixedPaise: 90_000 }).expect(201);
       expect(await money(await booking())).toMatchObject({ commission_paise: 90_000 });
 
-      // A fee larger than the booking would take more than the whole job is worth.
+      const advance = PRICE * 0.25; // the 25% this spec's settings charge
       const svc = t.app.get(CommissionService);
-      expect(svc.amountOn({ ruleId: 'x', scope: 'vendor', kind: 'fixed', percent: 0, fixedPaise: 9_000_000 }, PRICE)).toBe(PRICE);
-      expect(svc.amountOn({ ruleId: 'x', scope: 'vendor', kind: 'percent', percent: 10, fixedPaise: 0 }, 0)).toBe(0);
+      const flat = (fixedPaise: number) => ({ ruleId: 'x', scope: 'vendor' as const, kind: 'fixed' as const, percent: 0, fixedPaise });
+
+      // A fee bigger than the whole booking is cut to the advance, not to the booking.
+      expect(svc.amountOn(flat(9_000_000), PRICE, advance)).toBe(advance);
+      expect(svc.cappedOn(flat(9_000_000), PRICE, advance)).toBe(true);
+      // One that fits is left alone, and is not reported as cut.
+      expect(svc.amountOn(flat(90_000), PRICE, advance)).toBe(90_000);
+      expect(svc.cappedOn(flat(90_000), PRICE, advance)).toBe(false);
+      expect(svc.amountOn({ ruleId: 'x', scope: 'vendor', kind: 'percent', percent: 10, fixedPaise: 0 }, 0, 0)).toBe(0);
+    });
+
+    /** The point of the ceiling, stated as money: the vendor is never left with nothing. */
+    it('leaves the vendor their payout however large the flat fee is', async () => {
+      await rule({ scope: 'vendor', vendorId, kind: 'fixed', fixedPaise: 100_000_000 }).expect(201);
+      const b = await money(await booking());
+
+      expect(b.commission_paise).toBe(PRICE * 0.25);
+      expect(b.commission_paise).toBeLessThan(b.amount_paise);
+      // What the vendor is left with after the platform's cut, which must not be the whole job.
+      expect(b.amount_paise - b.commission_paise).toBe(PRICE * 0.75);
     });
 
     it('a rule that has not started yet does not apply', async () => {

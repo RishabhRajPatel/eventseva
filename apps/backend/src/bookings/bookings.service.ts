@@ -263,7 +263,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
        */
       const rate = await this.commission.rateFor(client, { vendorId: body.vendorId, categoryId: vendor.category_id });
       const amountPaise = item.price_paise * quantity;
-      const money = priceBooking(item.price_paise, quantity, s.advancePercent, this.commission.amountOn(rate, amountPaise));
+      // The advance is worked out first, because it is the ceiling on the commission rather than
+      // the other way round: commission comes out of the advance and can never exceed it.
+      const advancePaise = Math.round((amountPaise * s.advancePercent) / 100);
+      const money = priceBooking(item.price_paise, quantity, s.advancePercent, this.commission.amountOn(rate, amountPaise, advancePaise));
       if (money.amountPaise > MAX_BOOKING_PAISE) throw new AppError('AMOUNT_TOO_HIGH', 'Please split this into smaller bookings.');
       assertExpectedTotal(body.expectedTotalPaise, money.amountPaise);
 
@@ -874,7 +877,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
      * would let a rate published in between reach a booking that was agreed under the old one.
      */
     const ruled = await this.db.one<{ commission_rule_id: string | null }>(q, 'SELECT commission_rule_id FROM bookings WHERE id = $1', [b.id]);
-    const commission = this.commission.amountOn(await this.commission.rateOfRule(q, ruled?.commission_rule_id ?? null), subtotal);
+    const commission = this.commission.amountOn(await this.commission.rateOfRule(q, ruled?.commission_rule_id ?? null), subtotal, advance);
     await q.query(
       `UPDATE bookings SET amount_paise = $2, advance_paise = $3, commission_paise = $4, tax_paise = $5,
               snapshot = jsonb_set(snapshot, '{accepted}', $6::jsonb) WHERE id = $1`,

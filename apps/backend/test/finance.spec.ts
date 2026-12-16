@@ -252,8 +252,14 @@ describe('vendor finance (Phase F)', () => {
 
       const report = (await openReport(v, v.lineId)).body;
       const raised = (await as(v.token).post(`/v1/partner/damage-reports/${report.id}/charge`, { amountPaise: 90_000 }).expect(201)).body;
+      /**
+       * The report's charge **takes over** the counted return's for the same three chairs rather
+       * than adding to it, so what the customer is being asked for does not move. Before Phase E's
+       * reconciliation both stood and this total doubled — two charges, each perfectly ordinary on
+       * its own, for one set of broken chairs.
+       */
       expect((await receivables(v.token)).unagreedCharges).toMatchObject({
-        amountPaise: claimed.amountPaise + 90_000, count: claimed.count + 1,
+        amountPaise: claimed.amountPaise, count: claimed.count,
       });
       // Proposed is an opinion, not income.
       expect((await summary('', v.token)).income.extraChargesPaise).toBe(0);
@@ -262,8 +268,9 @@ describe('vendor finance (Phase F)', () => {
       const agreed = await summary('', v.token);
       expect(agreed.income.extraChargesPaise).toBe(90_000);
       expect(agreed.income.netRevenuePaise).toBe(before.income.netRevenuePaise + 90_000);
-      // And the one nobody has answered is still only claimed.
-      expect((await receivables(v.token)).unagreedCharges.amountPaise).toBe(claimed.amountPaise);
+      // Agreed money has left the claimed column; the count's charge was waived when the report
+      // took it over, so nothing is still merely claimed.
+      expect((await receivables(v.token)).unagreedCharges.amountPaise).toBe(0);
     });
 
     it('a finished repair is a cost; one still in progress has not cost anything yet', async () => {

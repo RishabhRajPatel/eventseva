@@ -252,7 +252,7 @@ export class EngineService {
      * what it is a share of.
      */
     const rate = await this.commission.rateFor(q, { vendorId: loaded.vendor.id, categoryId: loaded.vendor.category_id, at: now });
-    return { quote, plan, loaded, commissionPaise: this.commission.amountOn(rate, subtotal), commissionRuleId: rate.ruleId, addonRows };
+    return { quote, plan, loaded, commissionPaise: this.commission.amountOn(rate, subtotal, advance), commissionRuleId: rate.ruleId, addonRows };
   }
 
   /** Customers and vendors may hold a self-drive car only with a valid licence and the minimum age. */

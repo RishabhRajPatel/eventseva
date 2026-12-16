@@ -135,13 +135,32 @@ export class CommissionService {
    * who sets the *rate*, not what it is a share of — moving that would silently reprice every
    * future booking, which is the one thing this module exists to prevent.
    *
-   * A fixed commission is capped at the base, so the platform's cut can never exceed the booking
-   * it is cut from. Negative is impossible: the column refuses it.
+   * **The ceiling is the advance, not the booking.** A percentage rate may not exceed the advance
+   * percentage — `publish` refuses one that does, "or the payout would be negative". A fixed rate
+   * had no equivalent check anywhere and was quietly capped at the *whole booking*, so a flat
+   * ₹50,000 rule against a ₹20,000 booking took every paisa of it and the vendor was paid nothing.
+   * The guarantee the percent path makes was simply absent from the fixed one.
+   *
+   * It is the same invariant either way: commission comes out of the advance, so it can never be
+   * more than the advance. A fixed rate that is too big for a particular booking is cut down to
+   * that booking's advance rather than refused, because the rule is not wrong — it was published
+   * for a vendor whose bookings are usually larger, and refusing the booking outright would punish
+   * the customer for an administrative decision they cannot see. The cut is recorded by the caller
+   * that is writing money, so it is not silent.
+   *
+   * Negative is impossible: the column refuses it.
    */
-  amountOn(rate: CommissionRate, basePaise: number): number {
+  amountOn(rate: CommissionRate, basePaise: number, advancePaise: number): number {
     if (basePaise <= 0) return 0;
     const paise = rate.kind === 'fixed' ? rate.fixedPaise : Math.round((basePaise * rate.percent) / 100);
-    return Math.max(0, Math.min(paise, basePaise));
+    return Math.max(0, Math.min(paise, Math.max(0, advancePaise)));
+  }
+
+  /** True when this rate would be cut down on this booking — the caller records it rather than hiding it. */
+  cappedOn(rate: CommissionRate, basePaise: number, advancePaise: number): boolean {
+    if (basePaise <= 0) return false;
+    const wanted = rate.kind === 'fixed' ? rate.fixedPaise : Math.round((basePaise * rate.percent) / 100);
+    return wanted > Math.max(0, advancePaise);
   }
 
   // ------------------------------------------------------------------ admin
