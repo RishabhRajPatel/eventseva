@@ -1662,6 +1662,41 @@ export interface FinancePeriod {
  *
  * Spending is dated by the day it left.
  */
+/**
+ * What one booking made, after what it cost.
+ *
+ * `counted` is false for a booking that never became money — a cancelled job has no margin, rather
+ * than a profit on something that did not happen. `excludes` names what is deliberately left out,
+ * because a margin that quietly omits things is a margin nobody can act on.
+ */
+export interface BookingProfit {
+  bookingId: string;
+  day: string;
+  status: string;
+  eventTitle: string | null;
+  customerName: string | null;
+  counted: boolean;
+  revenue: {
+    pricePaise: number;
+    taxPaise: number;
+    depositPaise: number;
+    refundedPaise: number;
+    extraChargesPaise: number;
+    extraCharges: number;
+    netPaise: number;
+  };
+  costs: {
+    commissionPaise: number;
+    expensesPaise: number;
+    expenses: number;
+    repairsPaise: number;
+    repairs: number;
+    totalPaise: number;
+  };
+  profitPaise: number;
+  excludes: string[];
+}
+
 export interface FinanceSummary {
   from: string;
   to: string;

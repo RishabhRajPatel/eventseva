@@ -2253,5 +2253,16 @@
         "promotion": "Featured listing"
       }
     }
+  },
+  "jobMargin": {
+    "title": "What this job made",
+    "earned": "Earned",
+    "commission": "EventSeva commission",
+    "expenses_one": "Your cost ({{count}} entry)",
+    "expenses_other": "Your costs ({{count}} entries)",
+    "repairs": "Repairs",
+    "profit": "Left with you",
+    "note": "Only the costs you tagged to this booking. Godown rent and promotion are not counted here.",
+    "noCosts": "Tag a cost to this booking in your expense book to see it counted here."
   }
 }

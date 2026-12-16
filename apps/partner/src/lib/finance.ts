@@ -7,7 +7,7 @@
 // The only arithmetic here is turning a figure into a bar's height.
 import { useMutation, useQuery, type QueryClient } from '@tanstack/react-query';
 import type {
-  ExpenseCategory, FinanceReceivables, FinanceReconciliation, FinanceSummary, FinanceTransactionPage,
+  BookingProfit, ExpenseCategory, FinanceReceivables, FinanceReconciliation, FinanceSummary, FinanceTransactionPage,
   PaymentMethod, TransactionKind, VendorExpense, VendorExpensePage,
 } from '@eventseva/app-shared';
 import { api } from './api';
@@ -35,7 +35,23 @@ export const financeKeys = {
     ['finance', 'transactions', from, to, kind, page] as const,
   expenses: (from: string, to: string, category: string, page: number) =>
     ['finance', 'expenses', from, to, category, page] as const,
+  bookingProfit: (bookingId: string) => ['finance', 'booking-profit', bookingId] as const,
 };
+
+/**
+ * What one job made, after what it cost.
+ *
+ * Only worth asking once the work has happened: a booking still ahead has no costs tagged to it
+ * yet and its margin is just the price less commission, which the booking screen already shows.
+ */
+export function useBookingProfit(bookingId: string, enabled = true) {
+  return useQuery({
+    queryKey: financeKeys.bookingProfit(bookingId),
+    queryFn: () => api.get<BookingProfit>(`/v1/partner/finance/bookings/${bookingId}/profit`),
+    staleTime: STALE.list,
+    enabled,
+  });
+}
 
 export function useFinanceSummary(from: string, to: string) {
   return useQuery({
