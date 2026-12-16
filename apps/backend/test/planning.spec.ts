@@ -5,6 +5,8 @@
 // stranger's event and expected to say the same thing it says about a uuid that does not exist.
 // Second, the booking shadow: a real booking appears in the plan automatically, must never appear
 // twice, and must fall to zero when it is cancelled.
+import { todayIst } from '../src/bookings/booking.rules';
+import { BookingsService } from '../src/bookings/bookings.service';
 import { createTestApp, TestApp } from './helpers';
 
 describe('event planning', () => {
@@ -221,6 +223,103 @@ describe('event planning', () => {
       expect(edited).toMatchObject({ title: 'Call Sharma tent house', priority: 'high', note: 'Ask for 200 chairs' });
       await as(c.token).del(`/v1/tasks/${task.id}`).expect(204);
       await as(c.token).del(`/v1/tasks/${task.id}`).expect(404);
+    });
+  });
+
+  /**
+   * `reminded_at` and the index behind it existed from Phase A's first migration, with a comment
+   * describing a sweep nobody had written — so nothing ever wrote the column and a checklist was a
+   * list you had to remember to look at. From the database that looks exactly like a reminder
+   * feature that works.
+   */
+  describe('the checklist reminds you, once', () => {
+    const bookings = () => t.app.get(BookingsService);
+    /** The sweep only pushes after 5 pm IST; these tests ask it at a fixed evening instant. */
+    const evening = (day: string) => new Date(`${day}T13:00:00Z`); // 18:30 IST
+    const task = (c: { token: string; eventId: string }, body: object) =>
+      as(c.token).post(`/v1/events/${c.eventId}/tasks`, body);
+    const reminders = async (userPhone: string) =>
+      (await t.db.one<{ n: number }>(
+        t.db,
+        `SELECT count(*)::int AS n FROM notifications n JOIN users u ON u.id = n.user_id
+          WHERE u.phone = $1 AND n.kind = 'task_reminder'`,
+        [userPhone],
+      ))!.n;
+
+    it('pushes a task the day it falls due, and one that is already late', async () => {
+      const c = await customer('9811111111');
+      await task(c, { title: 'Tent book karein', dueOn: todayIst() }).expect(201);
+      await task(c, { title: 'Halwai ko advance dein', dueOn: '2026-01-01' }).expect(201);
+      await task(c, { title: 'Baad mein', dueOn: '2027-03-01' }).expect(201);
+
+      expect(await bookings().remindDueTasks(evening(todayIst()))).toBe(2);
+      expect(await reminders('+919811111111')).toBe(2);
+    });
+
+    /** Three weeks of hourly nagging is how a person turns notifications off for good. */
+    it('does not push the same task again, however often the sweep runs', async () => {
+      const c = await customer('9811111111');
+      await task(c, { title: 'Tent book karein', dueOn: '2026-01-01' }).expect(201);
+
+      expect(await bookings().remindDueTasks(evening(todayIst()))).toBe(1);
+      expect(await bookings().remindDueTasks(evening(todayIst()))).toBe(0);
+      expect(await reminders('+919811111111')).toBe(1);
+    });
+
+    it('leaves a ticked-off task alone', async () => {
+      const c = await customer('9811111111');
+      const t1 = (await task(c, { title: 'Tent book karein', dueOn: '2026-01-01' }).expect(201)).body;
+      await as(c.token).patch(`/v1/tasks/${t1.id}`, { done: true }).expect(200);
+
+      expect(await bookings().remindDueTasks(evening(todayIst()))).toBe(0);
+      expect(await reminders('+919811111111')).toBe(0);
+    });
+
+    /** "Book the tent" the week after the wedding is noise with a bad taste. */
+    it('says nothing about an event that has already happened', async () => {
+      const c = await customer('9811111111');
+      await task(c, { title: 'Tent book karein', dueOn: '2026-01-01' }).expect(201);
+      await t.db.query(`UPDATE events SET event_date = '2026-02-01' WHERE id = $1`, [c.eventId]);
+
+      expect(await bookings().remindDueTasks(evening(todayIst()))).toBe(0);
+      expect(await reminders('+919811111111')).toBe(0);
+    });
+
+    it('says nothing at three in the morning', async () => {
+      const c = await customer('9811111111');
+      await task(c, { title: 'Tent book karein', dueOn: '2026-01-01' }).expect(201);
+      // 03:30 IST — before the one hour of day this product pushes non-urgent things.
+      expect(await bookings().remindDueTasks(new Date(`${todayIst()}T22:00:00Z`))).toBe(0);
+      expect(await reminders('+919811111111')).toBe(0);
+    });
+
+    it('reminds the event owner and nobody else', async () => {
+      const mine = await customer('9811111111');
+      const theirs = await customer('9822222222');
+      await task(mine, { title: 'Tent book karein', dueOn: '2026-01-01' }).expect(201);
+
+      await bookings().remindDueTasks(evening(todayIst()));
+      expect(await reminders('+919811111111')).toBe(1);
+      expect(await reminders('+919822222222')).toBe(0);
+    });
+
+    /** Tapping it should open the list it is about, not the event's overview. */
+    it('points at the checklist it came from', async () => {
+      const c = await customer('9811111111');
+      await task(c, { title: 'Tent book karein', dueOn: '2026-01-01' }).expect(201);
+      await bookings().remindDueTasks(evening(todayIst()));
+
+      const note = await t.db.one<{ data: { eventId?: string } }>(
+        t.db, `SELECT data FROM notifications WHERE kind = 'task_reminder' LIMIT 1`,
+      );
+      expect(note!.data.eventId).toBe(c.eventId);
+    });
+
+    it('is reached by the sweep, which is the only scheduler this app has', async () => {
+      const c = await customer('9811111111');
+      await task(c, { title: 'Tent book karein', dueOn: '2026-01-01' }).expect(201);
+      const result = await bookings().sweep(evening(todayIst()));
+      expect(result.tasks).toBe(1);
     });
   });
 

@@ -491,7 +491,7 @@ export interface AppNotification {
   kind: string;
   title: string;
   body: string;
-  data: { bookingId?: string; conversationId?: string; vendorId?: string; [k: string]: unknown };
+  data: { bookingId?: string; conversationId?: string; vendorId?: string; eventId?: string; [k: string]: unknown };
   readAt: string | null;
   createdAt: string;
 }

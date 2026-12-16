@@ -1020,7 +1020,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
    * row up again. Done separately, a booking could end up expired with its capacity still held and
    * nobody told, and nothing would ever retry it: the claim no longer matches.
    */
-  async sweep(now = new Date()): Promise<{ expired: number; completed: number; reminded: number; overdue: number; prunedViews: number; announced: number }> {
+  async sweep(now = new Date()): Promise<{ expired: number; completed: number; reminded: number; overdue: number; prunedViews: number; announced: number; tasks: number }> {
     // Every step runs whatever the one before it did, so a row the database keeps refusing cannot
     // hold up the payouts and reminders behind it. What failed is collected and thrown at the end.
     const failures: string[] = [];
@@ -1141,6 +1141,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     await this.step(failures, 'remind-unassigned-trips', () => this.trips.remindUnassigned(), 0);
     const reminded = await this.step(failures, 'event-reminders', () => this.sendReminders(now), 0);
     const overdue = await this.step(failures, 'overdue-return-reminders', () => this.remindOverdueReturns(), 0);
+    const tasks = await this.step(failures, 'checklist-reminders', () => this.remindDueTasks(now), 0);
     // Profile views past their retention window. It lives here because this is the app's only
     // scheduler, not because it has anything to do with bookings; on every run but the first of a
     // day it is one index probe that finds nothing.
@@ -1151,7 +1152,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
 
     // Each failure was already logged with its step; this makes the whole run count as failed.
     if (failures.length) throw new Error(`sweep: ${failures.length} step(s) failed — ${failures.join('; ')}`);
-    return { expired, completed, reminded, overdue, prunedViews, announced };
+    return { expired, completed, reminded, overdue, prunedViews, announced, tasks };
   }
 
   /**
@@ -1252,6 +1253,61 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           }, { bookingId: b.id }, 'customer');
       await postBookingEvent(client, b, status, vendorUserId, { minutes, etaAt });
     });
+  }
+
+  /**
+   * Checklist tasks that have fallen due, reminded once each.
+   *
+   * `event_tasks.reminded_at` and the `event_tasks_due` index have existed since Phase A, and the
+   * column's own comment described a sweep that was never written — so the column was never
+   * written to either, and a checklist was a list you had to remember to look at. That is the
+   * failure mode worth naming: a reminder feature that reminds nobody looks exactly like one that
+   * works, from the database.
+   *
+   * Four rules:
+   *
+   *   * **Once.** `reminded_at IS NULL` is part of the claim, so a task overdue for three weeks is
+   *     not pushed every hour for three weeks. Nagging is how people turn notifications off.
+   *   * **Only while it can still be done.** Tasks for an event that has already happened are
+   *     skipped: "book the tent" the week after the wedding is noise with a bad taste.
+   *   * **Not at three in the morning.** Gated on the same evening hour the booking reminder uses
+   *     — the one time of day this product has already decided is acceptable for a push that is
+   *     not urgent, and a checklist nudge is less urgent than tomorrow's booking.
+   *   * **Claimed and sent together**, like every other step here: marking a task reminded and then
+   *     failing to send would lose the reminder for good.
+   */
+  async remindDueTasks(now = new Date()): Promise<number> {
+    const istHour = Number(new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(11, 13));
+    if (istHour < REMINDER_HOUR_IST) return 0;
+    const today = todayIst(now);
+    return this.drain<{ id: string; event_id: string; customer_id: string; title: string; due_on: string; event_title: string; overdue: boolean }>(
+      (client, limit) =>
+        client.query(
+          `UPDATE event_tasks t SET reminded_at = now(), updated_at = now()
+             FROM events e
+            WHERE e.id = t.event_id AND t.id IN (
+                    SELECT t2.id FROM event_tasks t2 JOIN events e2 ON e2.id = t2.event_id
+                     WHERE t2.done_at IS NULL AND t2.reminded_at IS NULL
+                       AND t2.due_on IS NOT NULL AND t2.due_on <= $1::date
+                       AND e2.event_date >= $1::date
+                     ORDER BY t2.due_on, t2.id LIMIT $2 FOR UPDATE OF t2 SKIP LOCKED)
+            RETURNING t.id, t.event_id, e.customer_id, t.title, t.due_on::text AS due_on, e.title AS event_title,
+                      (t.due_on < $1::date) AS overdue`,
+          [today, limit],
+        ),
+      async (client, r) => {
+        await notify(client, r.customer_id, 'task_reminder', {
+          en: {
+            title: r.overdue ? `Still to do: ${r.title}` : `Due today: ${r.title}`,
+            body: `${r.event_title} — ${r.overdue ? `this was due on ${r.due_on}.` : 'this is on today’s list.'} Open the checklist to tick it off.`,
+          },
+          hi: {
+            title: r.overdue ? `अब तक बाक़ी: ${r.title}` : `आज करना है: ${r.title}`,
+            body: `${r.event_title} — ${r.overdue ? `यह ${r.due_on} तक करना था।` : 'यह आज की सूची में है।'} चेकलिस्ट खोलकर टिक करें।`,
+          },
+        }, { eventId: r.event_id, eventTaskId: r.id }, 'customer');
+      },
+    );
   }
 
   /**
