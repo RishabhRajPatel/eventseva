@@ -1,11 +1,12 @@
 import { memo, useMemo, useState } from 'react';
-import { RefreshControl, Share, StyleSheet, View } from 'react-native';
+import { RefreshControl, StyleSheet, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime, rupees, todayIst, type FinanceTransaction, type TransactionKind } from '@eventseva/app-shared';
 import { errorText } from '../../lib/errors';
 import { fetchExport, TRANSACTION_KINDS, useReconciliation, useTransactions } from '../../lib/finance';
+import { csvFileName, shareCsv } from '../../lib/csvFile';
 import { toast } from '../../lib/toast';
 import { c, space } from '../../lib/theme';
 import { useLang } from '../../hooks/useLang';
@@ -47,7 +48,10 @@ export default function TransactionsScreen() {
     setSharing(true);
     try {
       const csv = await fetchExport(from, to, 'transactions', kind === 'all' ? undefined : kind);
-      await Share.share({ message: csv });
+      // A real .csv in the app's own cache, handed to the share sheet as a file. It used to go as
+      // the *body of a message*, which a year of transactions turns into a wall of text that
+      // WhatsApp truncates and no spreadsheet will open.
+      await shareCsv(csv, csvFileName('transactions', from, to), t('finance.history.export'));
     } catch (e) {
       toast.error(errorText(t, e));
     } finally {

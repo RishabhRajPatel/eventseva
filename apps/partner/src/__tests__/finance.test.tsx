@@ -42,6 +42,22 @@ jest.mock('../lib/api', () => ({
   api: { get: jest.fn(), getText: jest.fn(), post: jest.fn(), patch: jest.fn(), put: jest.fn(), delete: jest.fn() },
   onSessionEnded: jest.fn(),
 }));
+// Writing a file and opening a share sheet are the two things a test machine cannot do.
+let mockFileName = '';
+const mockWriteFile = jest.fn();
+jest.mock('expo-file-system', () => ({
+  Paths: { cache: 'file:///cache/' },
+  File: class {
+    uri: string;
+    constructor(_dir: unknown, name: string) {
+      mockFileName = name;
+      this.uri = `file:///cache/${name}`;
+    }
+    create() {}
+    write(text: string) { mockWriteFile(text); }
+  },
+}));
+jest.mock('expo-sharing', () => ({ isAvailableAsync: jest.fn(async () => true), shareAsync: jest.fn(async () => undefined) }));
 
 const get = api.get as jest.Mock;
 const getText = api.getText as jest.Mock;
@@ -49,6 +65,8 @@ const post = api.post as jest.Mock;
 const patch = api.patch as jest.Mock;
 const del = api.delete as jest.Mock;
 const params = expoRouterMock.useLocalSearchParams as jest.Mock;
+const isSharingAvailable = jest.requireMock('expo-sharing').isAvailableAsync as jest.Mock;
+const shareFile = jest.requireMock('expo-sharing').shareAsync as jest.Mock;
 
 /**
  * Days against the real clock, not a frozen one.
@@ -469,18 +487,41 @@ describe('Money history', () => {
    * would be a second implementation of the same arithmetic, free to disagree with the screen
    * above it — and it is the file that gets sent to an accountant.
    */
-  it('shares the window as a spreadsheet, and asks the server for it rather than building one', async () => {
+  /**
+   * Written to a real `.csv` and handed to the share sheet as a file. It used to go as the *body of
+   * a message*, which a year of a tent house's transactions turns into a wall of text that a
+   * messaging app truncates and no spreadsheet will open.
+   */
+  it('saves the window as a spreadsheet file, and asks the server for it rather than building one', async () => {
     mockApi(routes);
     getText.mockResolvedValue('at,kind,amountPaise\r\n2026-11-24,payment,375000\r\n');
+    await renderScreen(<TransactionsScreen />);
+    await screen.findByText('Payment received · advance');
+    fireEvent.press(screen.getByTestId('export-csv'));
+
+    await waitFor(() =>
+      expect(getText).toHaveBeenCalledWith('/v1/partner/finance/export', expect.objectContaining({ what: 'transactions' })),
+    );
+    await waitFor(() => expect(mockWriteFile).toHaveBeenCalledWith(expect.stringContaining('at,kind,amountPaise')));
+    // The window is in the file's name, not only in its rows.
+    expect(mockFileName).toMatch(/^transactions-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(shareFile).toHaveBeenCalledWith(expect.stringContaining(mockFileName), expect.objectContaining({ mimeType: 'text/csv' }));
+  });
+
+  /** A platform that cannot share a file still gets the old text share rather than nothing. */
+  it('falls back to sharing the text where a file cannot be shared', async () => {
+    mockApi(routes);
+    getText.mockResolvedValue('at,kind\r\n2026-11-24,payment\r\n');
+    isSharingAvailable.mockResolvedValue(false);
     const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
     await renderScreen(<TransactionsScreen />);
     await screen.findByText('Payment received · advance');
     fireEvent.press(screen.getByTestId('export-csv'));
-    await waitFor(() =>
-      expect(getText).toHaveBeenCalledWith('/v1/partner/finance/export', expect.objectContaining({ what: 'transactions' })),
-    );
-    await waitFor(() => expect(share).toHaveBeenCalledWith({ message: expect.stringContaining('at,kind,amountPaise') }));
+
+    await waitFor(() => expect(share).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('at,kind') })));
+    expect(mockWriteFile).not.toHaveBeenCalled();
     share.mockRestore();
+    isSharingAvailable.mockResolvedValue(true);
   });
 });
 
