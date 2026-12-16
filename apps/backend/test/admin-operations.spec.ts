@@ -216,6 +216,58 @@ describe('admin operations (Phase G)', () => {
       expect(done.events.map((e: { event: string }) => e.event)).toEqual(['opened', 'status_changed', 'decided']);
     });
 
+    /**
+     * "Deciding a dispute does not move money by itself — somebody still raises the refund" was
+     * true, and the somebody was a person who had just finished deciding the case and had no
+     * prompt to do it. Deciding for the customer now raises the *request*; the money still leaves
+     * only when finance approves it, with their own 2FA.
+     */
+    it('deciding for the customer raises the refund request, and does not pay it', async () => {
+      const id = await booking();
+      const d = await open(id, { amountPaise: 50_000 });
+      const done = (await as(support).post(`/v1/admin/dispute-cases/${d.id}/resolve`, {
+        decision: 'customer', note: 'Vendor confirmed the delay.',
+      }).expect(200)).body;
+
+      expect(done.refundRequest).toMatchObject({ amountPaise: 50_000, status: 'pending', disputeId: d.id });
+      // Still only an ask: nothing has gone back to the customer.
+      expect((await t.db.one<{ n: number }>(t.db, `SELECT count(*)::int AS n FROM refunds WHERE booking_id = $1`, [id]))!.n).toBe(0);
+      const queue = (await as(finance).get('/v1/admin/refund-requests').expect(200)).body;
+      expect(queue.items.filter((r: { disputeId: string | null }) => r.disputeId === d.id)).toHaveLength(1);
+    });
+
+    it('does not ask twice when a case is reopened and decided again', async () => {
+      const d = await open(await booking(), { amountPaise: 50_000 });
+      const first = (await as(support).post(`/v1/admin/dispute-cases/${d.id}/resolve`, { decision: 'customer', note: 'Agreed.' }).expect(200)).body;
+      await as(support).post(`/v1/admin/dispute-cases/${d.id}/reopen`, { note: 'New photos arrived' }).expect(200);
+      const second = (await as(support).post(`/v1/admin/dispute-cases/${d.id}/resolve`, { decision: 'customer', note: 'Still agreed.' }).expect(200)).body;
+
+      expect(second.refundRequest.id).toBe(first.refundRequest.id);
+      expect((await as(finance).get('/v1/admin/refund-requests').expect(200)).body.items).toHaveLength(1);
+    });
+
+    /** Half of what, rounded which way? A split has no amount this code could derive. */
+    it('raises nothing for a decision that is not the customer’s, or has no amount', async () => {
+      const split = await open(await booking(), { amountPaise: 50_000 });
+      const a = (await as(support).post(`/v1/admin/dispute-cases/${split.id}/resolve`, { decision: 'split', note: 'Half each.' }).expect(200)).body;
+      expect(a.refundRequest).toBeUndefined();
+
+      const noAmount = await open(await booking());
+      const b = (await as(support).post(`/v1/admin/dispute-cases/${noAmount.id}/resolve`, { decision: 'customer', note: 'Agreed.' }).expect(200)).body;
+      expect(b).toMatchObject({ refundRequest: null, refundNote: 'no_amount' });
+      expect((await as(finance).get('/v1/admin/refund-requests').expect(200)).body.items).toHaveLength(0);
+    });
+
+    /** A dispute on a booking nobody paid for has nothing to refund — and the decision still stands. */
+    it('still decides the case when there is nothing to refund', async () => {
+      const unpaid = await booking({ pay: false });
+      const d = await open(unpaid, { amountPaise: 50_000 });
+      const done = (await as(support).post(`/v1/admin/dispute-cases/${d.id}/resolve`, { decision: 'customer', note: 'Agreed.' }).expect(200)).body;
+
+      expect(done).toMatchObject({ status: 'resolved', decision: 'customer', refundRequest: null });
+      expect(done.refundNote).toBe('NOTHING_TO_REFUND');
+    });
+
     it('escalates, and an escalated case still has to be decided', async () => {
       const d = await open(await booking());
       expect((await as(support).post(`/v1/admin/dispute-cases/${d.id}/escalate`, { note: 'Needs a manager' }).expect(200)).body.status).toBe('escalated');

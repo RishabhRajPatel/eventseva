@@ -25,11 +25,12 @@
 // not something a service can promise — a service is one UPDATE away from breaking it — so
 // `dispute_events` and `dispute_evidence` raise on UPDATE and DELETE. The current status on
 // `disputes` is a cache of the last `status_changed` row; the row is the record.
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { AppError } from '../common/errors';
 import { Db, Queryable } from '../db/db.service';
 import { notify } from '../notifications/notify';
 import { writeAudit } from '../admin/audit';
+import { RefundRequestsService } from '../refunds/refund-requests.service';
 
 export const DISPUTE_STATUSES = ['open', 'under_review', 'resolved', 'rejected', 'escalated'] as const;
 export type DisputeStatus = (typeof DISPUTE_STATUSES)[number];
@@ -64,7 +65,12 @@ const PAGE = 25;
 
 @Injectable()
 export class DisputesService {
-  constructor(private readonly db: Db) {}
+  private readonly logger = new Logger(DisputesService.name);
+
+  constructor(
+    private readonly db: Db,
+    private readonly refunds: RefundRequestsService,
+  ) {}
 
   // ------------------------------------------------------------------ opening
 
@@ -289,9 +295,50 @@ export class DisputesService {
     return this.change(adminId, id, 'escalate', 'escalated', null, note);
   }
 
-  /** The outcome: which way it went, and why, in words that go on the record for good. */
+  /**
+   * The outcome: which way it went, and why, in words that go on the record for good.
+   *
+   * **Deciding for the customer now raises the refund request too.** The rule at the top of this
+   * file still holds — this does not move money. A refund *request* is an ask sitting in finance's
+   * queue, with its own approval, its own 2FA and its own cap; what has changed is that nobody has
+   * to remember to go and type it. "Somebody still raises the refund" was true, and the somebody
+   * was a person who had just finished deciding the case and had no prompt to do it.
+   *
+   * Only `customer`. A `split` decision has no amount this code could derive — half of what, and
+   * rounded which way — and inventing one would be worse than the admin raising it themselves.
+   *
+   * The ask is **separate from the decision's transaction** on purpose: a dispute on a booking
+   * that was never paid has nothing to refund, and that must not undo a decision somebody made.
+   * What happened is reported back rather than swallowed.
+   */
   async resolve(adminId: string, id: string, decision: DisputeDecision, note: string) {
-    return this.change(adminId, id, 'resolve', 'resolved', decision, note);
+    const dispute = await this.change(adminId, id, 'resolve', 'resolved', decision, note);
+    if (decision !== 'customer') return dispute;
+
+    const d = await this.db.one<{ booking_id: string; amount_paise: number | null; subject: string }>(
+      this.db,
+      'SELECT booking_id, amount_paise, subject FROM disputes WHERE id = $1',
+      [id],
+    );
+    if (!d?.amount_paise) return { ...dispute, refundRequest: null, refundNote: 'no_amount' };
+
+    try {
+      const request = await this.refunds.create({ role: 'admin', adminId }, d.booking_id, {
+        amountPaise: d.amount_paise,
+        reason: `Dispute decided for the customer: ${d.subject}`,
+        disputeId: id,
+        // Deciding the same case twice must not ask twice. `create` answers a repeated key with the
+        // request that already exists rather than a second one.
+        idempotencyKey: `dispute:${id}`,
+      });
+      return { ...dispute, refundRequest: request, refundNote: null };
+    } catch (err) {
+      // Nothing captured, or more already refunded than this asks for. The decision stands; the
+      // reason is handed back so the panel can say it rather than quietly showing no request.
+      const code = err instanceof AppError ? err.code : 'REFUND_REQUEST_FAILED';
+      this.logger.warn(`dispute ${id} decided for the customer but no refund was raised: ${code}`);
+      return { ...dispute, refundRequest: null, refundNote: code };
+    }
   }
 
   /** "There was nothing in this." Also an outcome, and also recorded. */
