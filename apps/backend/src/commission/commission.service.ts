@@ -226,6 +226,60 @@ export class CommissionService {
    *  - an overlap with an existing rule for the same target — refused by the database, and turned
    *    into a sentence here.
    */
+  /**
+   * The same rate across many vendors or many categories, in one act.
+   *
+   * Phase G recorded "no scheduled or bulk commission changes". Scheduling was already there — a
+   * rule with a future `effectiveFrom` simply does not apply until it starts, and
+   * `admin-commission.spec` has always proved it. Bulk was the half that was missing: moving a
+   * hundred vendors onto 8% meant a hundred requests, each its own chance to stop halfway with no
+   * record of where.
+   *
+   * **Each target is published on its own, and every outcome is reported.** The alternative — one
+   * transaction, all or nothing — sounds safer and is worse here: a single vendor with an
+   * overlapping rule would refuse a rollout for the other ninety-nine, and the admin would be
+   * told only that *something* clashed. Commission rates are per-target by nature, so some
+   * vendors moving and some not is an ordinary state the rules list already shows. What must never
+   * happen is a silent skip, so the response names every target that did not take and why.
+   *
+   * Nothing new happens to the money: each target goes through `create` above, with the same
+   * validation, the same overlap constraint and the same audit row. There is no second path by
+   * which a rate can be published.
+   */
+  async createMany(adminId: string, input: Omit<CommissionRuleInput, 'vendorId' | 'categoryId'> & {
+    vendorIds?: string[];
+    categoryIds?: number[];
+  }) {
+    const targets: Array<{ vendorId?: string; categoryId?: number }> =
+      input.scope === 'vendor'
+        ? (input.vendorIds ?? []).map((vendorId) => ({ vendorId }))
+        : (input.categoryIds ?? []).map((categoryId) => ({ categoryId }));
+
+    if (input.scope === 'platform') {
+      throw new AppError('VALIDATION', 'There is one platform, so a platform rate is not a bulk change.', HttpStatus.BAD_REQUEST, { field: 'scope' });
+    }
+    if (!targets.length) {
+      throw new AppError('VALIDATION', 'Name the vendors or categories this applies to.', HttpStatus.BAD_REQUEST, {
+        field: input.scope === 'vendor' ? 'vendorIds' : 'categoryIds',
+      });
+    }
+    if (new Set(targets.map((t) => t.vendorId ?? t.categoryId)).size !== targets.length) {
+      throw new AppError('VALIDATION', 'Each vendor or category once, please.', HttpStatus.BAD_REQUEST);
+    }
+
+    const published: unknown[] = [];
+    const skipped: Array<{ vendorId?: string; categoryId?: number; code: string; message: string }> = [];
+    for (const target of targets) {
+      try {
+        published.push(await this.create(adminId, { ...input, ...target }));
+      } catch (err) {
+        if (!(err instanceof AppError)) throw err;
+        skipped.push({ ...target, code: err.code, message: err.message });
+      }
+    }
+    return { published, skipped, publishedCount: published.length, skippedCount: skipped.length };
+  }
+
   async create(adminId: string, input: CommissionRuleInput) {
     const from = input.effectiveFrom ? new Date(input.effectiveFrom) : new Date();
     if (Number.isNaN(from.getTime())) throw new AppError('VALIDATION', 'That is not a real date.', HttpStatus.BAD_REQUEST, { field: 'effectiveFrom' });

@@ -146,6 +146,65 @@ describe('admin commission (Phase G)', () => {
       expect(b.amount_paise - b.commission_paise).toBe(PRICE * 0.75);
     });
 
+    /**
+     * Phase G recorded "no scheduled or bulk commission changes". Scheduling was already there —
+     * the test below this one has always proved a future rule does not apply until it starts.
+     * Bulk was the missing half: moving a hundred vendors onto 8% meant a hundred requests, each
+     * its own chance to stop halfway with no record of where.
+     */
+    it('publishes one rate across many vendors in a single act', async () => {
+      const second = (await t.login('9833333333', 'partner')).body.accessToken;
+      const secondId = (await as(second).post('/v1/partner/vendor', { businessName: 'Sound Works', categoryId: djCategory, cityId, area: 'Civil Lines' }).expect(201)).body.id;
+
+      const r = (await as(finance).post('/v1/admin/commission/rules/bulk', {
+        scope: 'vendor', vendorIds: [vendorId, secondId], kind: 'percent', percent: 8,
+      }).expect(201)).body;
+
+      expect(r).toMatchObject({ publishedCount: 2, skippedCount: 0 });
+      expect((await money(await booking())).commission_paise).toBe(PRICE * 0.08);
+      // Each target got its own rule, resolvable on its own.
+      expect((await as(finance).get(`/v1/admin/commission/effective?vendorId=${secondId}`).expect(200)).body).toMatchObject({ scope: 'vendor', percent: 8 });
+    });
+
+    /**
+     * The one that decides the design. A single vendor with an overlapping rule must not refuse
+     * the rollout for everybody else — and must not be skipped quietly either.
+     */
+    it('names the targets a rollout could not take, and moves the rest', async () => {
+      const second = (await t.login('9833333333', 'partner')).body.accessToken;
+      const secondId = (await as(second).post('/v1/partner/vendor', { businessName: 'Sound Works', categoryId: djCategory, cityId, area: 'Civil Lines' }).expect(201)).body.id;
+      // This one already has a rate of its own, covering the same time.
+      await rule({ scope: 'vendor', vendorId, kind: 'percent', percent: 5 }).expect(201);
+
+      const r = (await as(finance).post('/v1/admin/commission/rules/bulk', {
+        scope: 'vendor', vendorIds: [vendorId, secondId], kind: 'percent', percent: 8,
+      }).expect(201)).body;
+
+      expect(r).toMatchObject({ publishedCount: 1, skippedCount: 1 });
+      expect(r.skipped[0]).toMatchObject({ vendorId });
+      expect(r.skipped[0].message).toBeTruthy();
+      // The vendor that clashed keeps the rate it already had; the other one moved.
+      expect((await money(await booking())).commission_paise).toBe(PRICE * 0.05);
+      expect((await as(finance).get(`/v1/admin/commission/effective?vendorId=${secondId}`).expect(200)).body.percent).toBe(8);
+    });
+
+    it('refuses a bulk change with nothing to apply it to, or a platform scope', async () => {
+      await as(finance).post('/v1/admin/commission/rules/bulk', { scope: 'vendor', vendorIds: [], kind: 'percent', percent: 8 }).expect(400);
+      // There is one platform; a platform rate is not a bulk change.
+      await as(finance).post('/v1/admin/commission/rules/bulk', { scope: 'platform', kind: 'percent', percent: 8 }).expect(400);
+      // The same vendor twice is two answers to one question.
+      await as(finance).post('/v1/admin/commission/rules/bulk', {
+        scope: 'vendor', vendorIds: [vendorId, vendorId], kind: 'percent', percent: 8,
+      }).expect(400);
+    });
+
+    it('is finance work, and needs a fresh 2FA code like any other publish', async () => {
+      const body = { scope: 'vendor', vendorIds: [vendorId], kind: 'percent', percent: 8 };
+      await as(await t.adminLogin('support')).post('/v1/admin/commission/rules/bulk', body).expect(403);
+      const stale = await t.adminLogin('finance', 'stale@eventseva.test', false);
+      expect((await as(stale).post('/v1/admin/commission/rules/bulk', body).expect(403)).body.error.code).toMatch(/2FA|STEP_UP/i);
+    });
+
     it('a rule that has not started yet does not apply', async () => {
       await rule({ scope: 'vendor', vendorId, kind: 'percent', percent: 2, effectiveFrom: at(60) }).expect(201);
       expect(await money(await booking())).toMatchObject({ commission_paise: PRICE * 0.1, commission_rule_id: null });
