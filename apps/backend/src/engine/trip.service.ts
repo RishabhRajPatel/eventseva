@@ -227,7 +227,7 @@ export class TripService {
       if (byCode) await this.codes.consume(client, byCode, b.id, 'return');
       // The car and driver are back: free for other bookings from now.
       await client.query(`UPDATE reservations SET status = 'released' WHERE booking_id = $1 AND status IN ('hold', 'active')`, [b.id]);
-      await client.query(`UPDATE capacity_holds SET status = 'released' WHERE booking_id = $1 AND status IN ('hold', 'active')`, [b.id]);
+      await client.query(`UPDATE capacity_holds SET status = 'released', released_at = now() WHERE booking_id = $1 AND status IN ('hold', 'active')`, [b.id]);
       await client.query(`UPDATE bookings SET fulfilment = 'closed', actual_end_at = now(), updated_at = now() WHERE id = $1`, [b.id]);
       const total = charges.reduce((s, c) => s + c.amount, 0);
       await this.event(client, b.id, 'returned', vendorUserId, { km, chargesPaise: total });

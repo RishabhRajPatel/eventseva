@@ -10,7 +10,7 @@ import { useApiQuery } from '@/hooks/useApiQuery';
 import { useUrlState } from '@/hooks/useUrlState';
 import { api } from '@/lib/api';
 import type { AdminCoupon, PublicCategory } from '@/lib/admin-types';
-import { couponSummary } from '@/lib/coupons';
+import { couponSummary, type CouponLookup } from '@/lib/coupons';
 import { ON_OFF, pageFrom } from '@/lib/labels';
 import { can } from '@/lib/roles';
 
@@ -46,6 +46,8 @@ export function CouponsView() {
   const page = pageFrom(params.get('page'));
   const state = useApiQuery<Paged<AdminCoupon>>('/v1/admin/coupons', { page });
   const categories = useApiQuery<{ items: PublicCategory[] }>('/v1/categories', {}, false);
+  // Cities and vendors for the restriction pickers. Ids and names only; see AdminLookupController.
+  const lookup = useApiQuery<CouponLookup>('/v1/admin/lookup');
   const [editing, setEditing] = useState<AdminCoupon | null>(null);
   const [toggle, setToggle] = useState<AdminCoupon | null>(null);
   const startEdit = useCallback((c: AdminCoupon) => {
@@ -96,7 +98,12 @@ export function CouponsView() {
         editing ? (
           <EditCoupon key={editing.id} coupon={editing} onClose={() => setEditing(null)} onSaved={state.reload} />
         ) : (
-          <CreateCoupon categories={categories.data?.items ?? []} categoriesFailed={Boolean(categories.error)} onSaved={state.reload} />
+          <CreateCoupon
+            categories={categories.data?.items ?? []}
+            categoriesFailed={Boolean(categories.error)}
+            lookup={lookup.data}
+            onSaved={state.reload}
+          />
         )
       ) : null}
 

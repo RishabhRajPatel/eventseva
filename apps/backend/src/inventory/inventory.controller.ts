@@ -9,9 +9,10 @@ import { Admin, AdminContext, AdminGuard, AdminRoles } from '../admin/admin-auth
 import { StepUp } from '../admin/admin-2fa';
 import { AppError } from '../common/errors';
 import { PartnerAppGuard } from '../partner/partner.controller';
-import { FulfilmentService } from './fulfilment.service';
+import { asVendor, FulfilmentService } from './fulfilment.service';
 import { TripService } from '../engine/trip.service';
 import { ITEM_CONDITIONS, ITEM_QUALITIES, InventoryService, RENT_PER } from './inventory.service';
+import { STOCK_ACTIONS, StockService } from './stock.service';
 
 const PAISE = 10_000_000;
 
@@ -24,7 +25,10 @@ class ItemDto {
   @IsInt() @Min(100) @Max(PAISE) rentPaise: number;
   @IsOptional() @IsIn(RENT_PER) rentPer?: (typeof RENT_PER)[number];
   @IsInt() @Min(0) @Max(100_000) totalQty: number;
+  /** The old single "in repair" box; it means `damagedQty`. Sending both is refused. */
   @IsOptional() @IsInt() @Min(0) @Max(100_000) repairQty?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(100_000) damagedQty?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(100_000) maintenanceQty?: number;
   @IsOptional() @IsInt() @Min(0) @Max(PAISE) depositPaise?: number;
   @IsOptional() @IsInt() @Min(0) @Max(PAISE) damagePaise?: number;
   @IsOptional() @IsInt() @Min(0) @Max(PAISE) missingPaise?: number;
@@ -32,6 +36,9 @@ class ItemDto {
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(100_000) maxQty?: number | null;
   @IsOptional() @IsInt() @Min(1) @Max(60) minDays?: number;
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(60) maxDays?: number | null;
+  /** Hourly hire limits; only valid when rentPer is 'hour'. */
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(720) minHours?: number | null;
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(720) maxHours?: number | null;
   @IsOptional() @IsIn(ITEM_QUALITIES) quality?: (typeof ITEM_QUALITIES)[number];
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() @Length(1, 30) qualityLabel?: string | null;
   @IsOptional() @IsIn(ITEM_CONDITIONS) condition?: (typeof ITEM_CONDITIONS)[number];
@@ -47,7 +54,10 @@ class UpdateItemDto {
   @IsOptional() @IsInt() @Min(100) @Max(PAISE) rentPaise?: number;
   @IsOptional() @IsIn(RENT_PER) rentPer?: (typeof RENT_PER)[number];
   @IsOptional() @IsInt() @Min(0) @Max(100_000) totalQty?: number;
+  /** The old single "in repair" box; it means `damagedQty`. Sending both is refused. */
   @IsOptional() @IsInt() @Min(0) @Max(100_000) repairQty?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(100_000) damagedQty?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(100_000) maintenanceQty?: number;
   @IsOptional() @IsInt() @Min(0) @Max(PAISE) depositPaise?: number;
   @IsOptional() @IsInt() @Min(0) @Max(PAISE) damagePaise?: number;
   @IsOptional() @IsInt() @Min(0) @Max(PAISE) missingPaise?: number;
@@ -55,6 +65,9 @@ class UpdateItemDto {
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(100_000) maxQty?: number | null;
   @IsOptional() @IsInt() @Min(1) @Max(60) minDays?: number;
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(60) maxDays?: number | null;
+  /** Hourly hire limits; only valid when rentPer is 'hour'. */
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(720) minHours?: number | null;
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(720) maxHours?: number | null;
   @IsOptional() @IsIn(ITEM_QUALITIES) quality?: (typeof ITEM_QUALITIES)[number];
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() @Length(1, 30) qualityLabel?: string | null;
   @IsOptional() @IsIn(ITEM_CONDITIONS) condition?: (typeof ITEM_CONDITIONS)[number];
@@ -65,6 +78,29 @@ class UpdateItemDto {
 class ItemListQuery {
   @IsOptional() @IsString() @MaxLength(60) q?: string;
   @IsOptional() @IsUUID() categoryId?: string;
+  /** The moment the stock numbers describe. Left out, they describe right now. */
+  @IsOptional() @IsDateString() on?: string;
+}
+
+class StockAsOfQuery {
+  @IsOptional() @IsDateString() on?: string;
+}
+
+/**
+ * One stock action. `qty` is how many units move for every action but `adjust`, which names the
+ * total a stocktake found instead — two fields rather than one that changes meaning, so a client
+ * cannot send "20" and have the server guess whether that is twenty more or twenty in all.
+ */
+class StockMoveDto {
+  @IsIn(STOCK_ACTIONS) action: (typeof STOCK_ACTIONS)[number];
+  @ValidateIf((o: StockMoveDto) => o.action !== 'adjust') @IsInt() @Min(1) @Max(100_000) qty?: number;
+  @ValidateIf((o: StockMoveDto) => o.action === 'adjust') @IsInt() @Min(0) @Max(100_000) totalQty?: number;
+  @IsOptional() @IsString() @Length(2, 200) note?: string;
+}
+
+class HistoryQuery {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
+  @IsOptional() @IsString() @MaxLength(80) cursor?: string;
 }
 
 class CategoryDto {
@@ -105,6 +141,9 @@ class RentalSettingsDto {
 class LineQtyDto {
   @IsUUID() lineId: string;
   @IsInt() @Min(0) @Max(100_000) qty: number;
+  /** Phase E: what these units were like leaving the yard, and what was already wrong with them. */
+  @IsOptional() @IsIn(ITEM_CONDITIONS) condition?: (typeof ITEM_CONDITIONS)[number];
+  @IsOptional() @IsString() @MaxLength(500) defects?: string;
 }
 
 class StepDto {
@@ -161,7 +200,10 @@ const time = (v: string, field: string) => {
 @UseGuards(AuthGuard, PartnerAppGuard)
 @Controller('v1/partner')
 export class PartnerInventoryController {
-  constructor(private readonly inventory: InventoryService) {}
+  constructor(
+    private readonly inventory: InventoryService,
+    private readonly stock: StockService,
+  ) {}
 
   private vendor(auth: AuthContext) {
     return this.inventory.vendorOf(auth.userId);
@@ -185,7 +227,16 @@ export class PartnerInventoryController {
 
   @Get('inventory')
   async list(@Auth() auth: AuthContext, @Query() query: ItemListQuery) {
-    return { items: await this.inventory.list(await this.vendor(auth), query) };
+    return { items: await this.inventory.list(await this.vendor(auth), { ...query, on: query.on ? time(query.on, 'on') : undefined }) };
+  }
+
+  /**
+   * Declared before `inventory/:id`: Nest matches routes in the order their handlers appear, so the
+   * other way round "summary" would be parsed as an item id and refused by the UUID pipe.
+   */
+  @Get('inventory/summary')
+  async summary(@Auth() auth: AuthContext, @Query() q: StockAsOfQuery) {
+    return this.stock.summary(await this.vendor(auth), q.on ? time(q.on, 'on') : undefined);
   }
 
   @Post('inventory')
@@ -194,8 +245,8 @@ export class PartnerInventoryController {
   }
 
   @Get('inventory/:id')
-  async get(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
-    return this.inventory.get(await this.vendor(auth), id);
+  async get(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Query() q: StockAsOfQuery) {
+    return this.inventory.get(await this.vendor(auth), id, q.on ? time(q.on, 'on') : undefined);
   }
 
   @Patch('inventory/:id')
@@ -210,9 +261,27 @@ export class PartnerInventoryController {
     return this.inventory.remove(await this.vendor(auth), id);
   }
 
+  /**
+   * One stock action — add, remove, damage, repair, maintenance, service, write off, or set the
+   * total a stocktake found. Everything else that moves stock is a consequence of a booking.
+   */
+  @Post('inventory/:id/stock')
+  @HttpCode(HttpStatus.OK)
+  async moveStock(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: StockMoveDto) {
+    const vendorId = await this.vendor(auth);
+    await this.stock.move(vendorId, id, body, auth.userId);
+    return this.inventory.get(vendorId, id);
+  }
+
+  /** The item's whole story — physical movements and the bookings that reserved it — newest first. */
   @Get('inventory/:id/movements')
-  async movements(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
-    return { items: await this.inventory.movements(await this.vendor(auth), id) };
+  async movements(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Query() q: HistoryQuery) {
+    return this.stock.history(await this.vendor(auth), id, q);
+  }
+
+  @Get('inventory/:id/utilisation')
+  async utilisation(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.stock.utilisation(await this.vendor(auth), id);
   }
 
   @Get('inventory/:id/blocks')
@@ -270,21 +339,21 @@ export class PartnerRentalController {
   @Post('dispatch')
   @HttpCode(HttpStatus.OK)
   async dispatch(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: StepDto) {
-    await this.fulfilment.dispatch(auth.userId, id, body.lines, body);
+    await this.fulfilment.dispatch(asVendor(auth.userId), id, body.lines, body);
     return this.get(auth, id);
   }
 
   @Post('deliver')
   @HttpCode(HttpStatus.OK)
   async deliver(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: StepDto) {
-    await this.fulfilment.deliver(auth.userId, id, body.lines, body);
+    await this.fulfilment.deliver(asVendor(auth.userId), id, body.lines, body);
     return this.get(auth, id);
   }
 
   @Post('return')
   @HttpCode(HttpStatus.OK)
   async recordReturn(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: ReturnDto) {
-    await this.fulfilment.recordReturn(auth.userId, id, body.lines, body);
+    await this.fulfilment.recordReturn(asVendor(auth.userId), id, body.lines, body);
     return this.get(auth, id);
   }
 

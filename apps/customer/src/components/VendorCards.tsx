@@ -8,6 +8,8 @@ import { prefetchVendor } from '../lib/queries';
 import { c, radius, space } from '../lib/theme';
 import { useLanguage } from '../hooks/useLanguage';
 import { useShortlist } from '../hooks/useShortlist';
+import { compare, MAX_COMPARE, useCompare } from '../lib/compare';
+import { useToast } from './Toast';
 import { AppText } from './AppText';
 import { Pill } from './Bits';
 import { Icon } from './Icon';
@@ -43,6 +45,10 @@ export const VendorCard = memo(function VendorCard({ vendor, width }: { vendor: 
   const shortlist = useShortlist();
   const open = useOpenVendor(vendor.id);
   const saved = shortlist.isSaved(vendor.id);
+  // Comparison is a separate idea from saving: the heart keeps a vendor for later, this holds them
+  // against three others right now. Both live on the card because both start from a search result.
+  const inCompare = useCompare().includes(vendor.id);
+  const toast = useToast();
   const photoHeight = Math.round(width * cardAspect(vendor));
   const meta = [rating(vendor), vendor.area].filter(Boolean).join(' · ');
   const size = useMemo(() => ({ width }), [width]);
@@ -65,6 +71,23 @@ export const VendorCard = memo(function VendorCard({ vendor, width }: { vendor: 
       >
         <View style={[styles.heartBg, saved && styles.heartOn]}>
           <Icon name="heart" size={18} color={c.royal} fill={saved ? c.royal : 'none'} />
+        </View>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t('compare.addToCompare')}
+        accessibilityState={{ selected: inCompare }}
+        onPress={() => {
+          if (inCompare) { compare.remove(vendor.id); return; }
+          // The store refuses a fifth vendor; say so rather than letting the press do nothing.
+          if (!compare.add(vendor.id)) toast.show('info', t('compare.full', { max: MAX_COMPARE }));
+          else toast.show('success', t('compare.added'));
+        }}
+        hitSlop={4}
+        style={({ pressed }) => [styles.compare, pressed && styles.pressed]}
+      >
+        <View style={[styles.heartBg, inCompare && styles.heartOn]}>
+          <Icon name="check" size={18} color={c.royal} />
         </View>
       </Pressable>
       <View style={styles.body}>
@@ -127,6 +150,8 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.85 },
   distance: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   card: { backgroundColor: c.white, borderRadius: radius.lg, overflow: 'hidden' },
+  // Sits beside the heart, top-right, so neither control moves when the other appears.
+  compare: { position: 'absolute', top: 8, right: 48 },
   heart: { position: 'absolute', top: 0, right: 0, width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   heartBg: { width: 34, height: 34, borderRadius: 17, backgroundColor: c.white, alignItems: 'center', justifyContent: 'center' },
   heartOn: { backgroundColor: c.selectedBg },

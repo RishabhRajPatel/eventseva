@@ -27,9 +27,10 @@ const categories = [
 ];
 const chair: InventoryItem = {
   id: 'i1', name: 'Plastic chair', description: null, categoryId: 'c-furn', categoryName: 'Furniture & bedding', categoryNameHi: 'फ़र्नीचर',
-  unit: 'piece', rentPaise: 1_000, rentPer: 'booking', totalQty: 100, repairQty: 2, depositPaise: 500, damagePaise: 30_000, missingPaise: 30_000,
+  unit: 'piece', rentPaise: 1_000, rentPer: 'booking', totalQty: 100, repairQty: 2, damagedQty: 2, maintenanceQty: 0,
+  depositPaise: 500, damagePaise: 30_000, missingPaise: 30_000,
   minQty: 1, maxQty: null, minDays: 1, maxDays: null, quality: 'standard', qualityLabel: null, condition: 'good', attributes: {}, isActive: true,
-  updatedAt: '2026-10-27T00:00:00Z', photos: [], availableNow: 58, openBookings: 2,
+  updatedAt: '2026-10-27T00:00:00Z', photos: [], availableNow: 58, bookedQty: 40, outQty: 0, openBookings: 2,
 };
 
 function routeGets(map: Record<string, unknown>) {
@@ -42,12 +43,16 @@ function routeGets(map: Record<string, unknown>) {
 
 describe('inventory rules', () => {
   it('checks stock fields like the server', () => {
-    expect(checkStock(100, 2, 1, null, 1, null)).toEqual({ total: null, repair: null, qty: null, days: null });
-    expect(checkStock(null, null, null, null, null, null).total).toBe('required');
-    expect(checkStock(5, 6, null, null, null, null).repair).toBe('repairTooMany');
-    expect(checkStock(5, 0, 10, 5, null, null).qty).toBe('maxBelowMin');
-    expect(checkStock(5, 0, null, null, 3, 2).days).toBe('maxBelowMin');
-    expect(checkStock(5, 0, null, null, 0, null).days).toBe('daysRange');
+    expect(checkStock(100, 2, 0, 1, null, 1, null)).toEqual({ total: null, repair: null, qty: null, days: null });
+    expect(checkStock(null, null, null, null, null, null, null).total).toBe('required');
+    expect(checkStock(5, 6, 0, null, null, null, null).repair).toBe('repairTooMany');
+    // Neither bucket is over the total on its own; together they are, which is what the item has
+    // to hold. Checking them one at a time was how a yard ended up with more out of use than in it.
+    expect(checkStock(10, 6, 5, null, null, null, null).repair).toBe('repairTooMany');
+    expect(checkStock(10, 6, 4, null, null, null, null).repair).toBeNull();
+    expect(checkStock(5, 0, 0, 10, 5, null, null).qty).toBe('maxBelowMin');
+    expect(checkStock(5, 0, 0, null, null, 3, 2).days).toBe('maxBelowMin');
+    expect(checkStock(5, 0, 0, null, null, 0, null).days).toBe('daysRange');
   });
 
   it('knows the vendor\'s next step', () => {
@@ -96,20 +101,25 @@ describe('item form', () => {
     await fireEvent.press(screen.getByTestId('unit-other'));
     await fireEvent.changeText(screen.getByTestId('unit-custom'), 'deg');
     await fireEvent.changeText(screen.getByTestId('item-total'), '6');
-    await fireEvent.changeText(screen.getByTestId('item-repair'), '7');
+    // The two out-of-use buckets are checked together against the total, not one at a time.
+    await fireEvent.changeText(screen.getByTestId('item-damaged'), '4');
+    await fireEvent.changeText(screen.getByTestId('item-maintenance'), '3');
     await fireEvent.press(screen.getByTestId('save-item'));
     expect(await screen.findByText("Can't be more than the total stock")).toBeTruthy();
-    await fireEvent.changeText(screen.getByTestId('item-repair'), '1');
+    await fireEvent.changeText(screen.getByTestId('item-damaged'), '1');
+    await fireEvent.changeText(screen.getByTestId('item-maintenance'), '2');
     await fireEvent.changeText(screen.getByTestId('item-deposit'), '1000');
     await fireEvent.changeText(screen.getByTestId('item-damage'), '2500.50');
     await fireEvent.press(screen.getByTestId('quality-premium'));
     await fireEvent.press(screen.getByTestId('save-item'));
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/v1/partner/inventory', expect.objectContaining({
-        name: 'Steel deg', categoryId: 'c-cook', unit: 'deg', rentPaise: 40_000, rentPer: 'day', totalQty: 6, repairQty: 1,
+        name: 'Steel deg', categoryId: 'c-cook', unit: 'deg', rentPaise: 40_000, rentPer: 'day', totalQty: 6, damagedQty: 1, maintenanceQty: 2,
         depositPaise: 100_000, damagePaise: 250_050, missingPaise: 0, quality: 'premium', qualityLabel: null, condition: 'good', isActive: true,
       })),
     );
+    // The opening count names its own buckets; the ambiguous old field is not sent alongside them.
+    expect(post.mock.calls.at(-1)![1]).not.toHaveProperty('repairQty');
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/inventory/i9'));
   });
 

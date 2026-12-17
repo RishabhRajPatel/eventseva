@@ -1,5 +1,6 @@
-import en from '../i18n/en.json';
-import hi from '../i18n/hi.json';
+import { partnerTranslations } from '@eventseva/app-shared/src/i18n';
+
+const { en, hi } = partnerTranslations;
 
 type Tree = { [k: string]: string | Tree };
 

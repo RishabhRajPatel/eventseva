@@ -98,7 +98,10 @@ describe('admin two-factor authentication', () => {
     await t.http().post('/v1/admin/login').send({ email, password: 'wrong password!!', recoveryCode: codes[1] }).expect(401);
     await login({ recoveryCode: codes[1] }).expect(200);
     const audit = await t.db.query(`SELECT action FROM admin_audit_log ORDER BY created_at`);
-    expect(audit.rows.map((r) => r.action)).toEqual(['admin.recovery_codes_reset', 'admin.recovery_code_used', 'admin.recovery_code_used']);
+    // Phase H records every admin login and every failed attempt, so the log also carries the
+    // sign-ins this test performed. What matters here is the recovery-code trail, in order.
+    const codeTrail = audit.rows.map((r) => r.action).filter((a: string) => !a.startsWith('admin.login'));
+    expect(codeTrail).toEqual(['admin.recovery_codes_reset', 'admin.recovery_code_used', 'admin.recovery_code_used']);
     // A recovery code is for logging in only, never for confirming an action.
     expect((await block(res.accessToken, codes[2]).expect(403)).body.error.code).toBe('ADMIN_2FA_REQUIRED');
   });

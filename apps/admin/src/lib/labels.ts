@@ -123,15 +123,32 @@ export const UNIT_LABELS: Record<string, string> = {
 };
 
 /** Which vendor decisions the API accepts from each status (ALLOWED_FROM in admin.controller.ts). */
-export type VendorDecision = 'approve' | 'reject' | 'hold';
+/**
+ * What a verifier can do to a vendor, and from which statuses. Mirrors `ALLOWED_FROM` in
+ * apps/backend/src/admin/admin.controller.ts; the API still refuses anything else (409).
+ *
+ * Phase G added three. `suspend` and `reactivate` land where `hold` and `approve` already did —
+ * what they add is a name, so the audit row and the sentence the vendor reads say what was meant.
+ * `request_info` is the genuinely new one: it sends the profile back to `draft` for the vendor to
+ * fix and resubmit, which is neither a rejection nor a suspension.
+ */
+export type VendorDecision = 'approve' | 'reject' | 'hold' | 'suspend' | 'reactivate' | 'request_info';
 export function vendorDecisions(status: string): VendorDecision[] {
   const all: Record<VendorDecision, string[]> = {
-    approve: ['pending', 'on_hold'],
+    approve: ['pending'],
     reject: ['pending'],
-    hold: ['pending', 'approved'],
+    request_info: ['pending', 'on_hold'],
+    hold: ['pending'],
+    suspend: ['approved'],
+    reactivate: ['on_hold'],
   };
   return (Object.keys(all) as VendorDecision[]).filter((d) => all[d].includes(status));
 }
+
+/** The route each decision posts to: `request_info` is spelled with a dash in the URL. */
+export const vendorDecisionPath = (d: VendorDecision) => (d === 'request_info' ? 'request-info' : d);
+/** The ones that need a reason in the dialog. Reactivating and approving do not. */
+export const vendorDecisionNeedsReason = (d: VendorDecision) => d !== 'approve' && d !== 'reactivate';
 
 /** Payout actions the API accepts from each status (admin-ops.controller.ts). */
 export const canMarkPaid = (status: string) => ['scheduled', 'processing', 'held', 'failed'].includes(status);

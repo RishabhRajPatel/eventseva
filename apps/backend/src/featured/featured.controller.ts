@@ -10,6 +10,7 @@ import { pickLanguage } from '../catalog/catalog.controller';
 import { Admin, AdminContext, AdminGuard, AdminRoles } from '../admin/admin-auth';
 import { FeaturedService } from './featured.service';
 import { StepUp } from '../admin/admin-2fa';
+import { writeAudit } from '../admin/audit';
 
 class VerifyDto {
   @IsString() @MaxLength(64) razorpayOrderId: string;
@@ -125,9 +126,8 @@ export class AdminFeaturedController {
          VALUES ($1, $2, $3, $4, COALESCE((SELECT max(sort_order) + 1 FROM featured_plans), 1)) RETURNING id`,
         [b.nameEn.trim(), b.nameHi.trim(), b.days, b.pricePaise],
       );
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'featured_plan.create', 'featured_plan', $2, NULL, $3)`,
-        [admin.adminId, String(row!.id), b],
+      await writeAudit(client,
+        admin.adminId, 'featured_plan.create', 'featured_plan', String(row!.id), null, b,
       );
       return this.db.one(client, `SELECT ${PLAN_COLUMNS} FROM featured_plans WHERE id = $1`, [row!.id]);
     });
@@ -146,9 +146,8 @@ export class AdminFeaturedController {
         [id, b.nameEn?.trim() ?? null, b.nameHi?.trim() ?? null, b.pricePaise ?? null, b.isActive ?? null],
       );
       const after = await this.db.one(client, `SELECT ${PLAN_COLUMNS} FROM featured_plans WHERE id = $1`, [id]);
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'featured_plan.update', 'featured_plan', $2, $3, $4)`,
-        [admin.adminId, String(id), before, after],
+      await writeAudit(client,
+        admin.adminId, 'featured_plan.update', 'featured_plan', String(id), before, after,
       );
       return after;
     });

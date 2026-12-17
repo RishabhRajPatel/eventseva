@@ -24,6 +24,25 @@
         "android.permission.READ_CONTACTS",
         "android.permission.ACCESS_BACKGROUND_LOCATION",
         "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "category": ["BROWSABLE", "DEFAULT"],
+          "data": [
+            { "scheme": "https", "host": "eventseva.in", "pathPrefix": "/vendors" },
+            { "scheme": "https", "host": "eventseva.in", "pathPrefix": "/packages" },
+            { "scheme": "https", "host": "eventseva.in", "pathPrefix": "/services" },
+            { "scheme": "https", "host": "eventseva.in", "pathPrefix": "/search" },
+            { "scheme": "https", "host": "eventseva.in", "pathPrefix": "/rent" },
+            { "scheme": "https", "host": "www.eventseva.in", "pathPrefix": "/vendors" },
+            { "scheme": "https", "host": "www.eventseva.in", "pathPrefix": "/packages" },
+            { "scheme": "https", "host": "www.eventseva.in", "pathPrefix": "/services" },
+            { "scheme": "https", "host": "www.eventseva.in", "pathPrefix": "/search" },
+            { "scheme": "https", "host": "www.eventseva.in", "pathPrefix": "/rent" }
+          ]
+        }
       ]
     },
     "web": {

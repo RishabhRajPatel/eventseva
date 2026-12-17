@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { rupees, type Booking, type PartnerDashboard } from '@eventseva/app-shared';
 import { useBookings, useDashboard, useNotifications, useVendor } from '../../lib/queries';
+import { useDriverProfile } from '../../lib/delivery';
 import { istDay, slotLabel, vendorStatus } from '../../lib/labels';
 import { c, radius, space } from '../../lib/theme';
 import { useIsTablet } from '../../hooks/useIsTablet';
@@ -16,6 +17,7 @@ import { IconButton, LinkButton } from '../../components/Button';
 import { Card, Row, Section } from '../../components/Card';
 import { Pill } from '../../components/Chip';
 import { Icon, type IconName } from '../../components/Icon';
+import { Notice } from '../../components/Notice';
 import { EmptyInline, QueryView } from '../../components/States';
 import { Txt } from '../../components/Txt';
 
@@ -50,10 +52,50 @@ export default function Home() {
           refreshControl={<RefreshControl refreshing={dashboard.isRefetching} onRefresh={refresh} colors={[c.royal]} />}
         >
           <HomeHeader d={d} name={vendor.data?.businessName ?? ''} unread={notifications.data?.unreadCount ?? 0} />
+          {/* Items still out past their return time: the stock is stuck and so is the deposit. */}
+          {d.overdueReturns > 0 ? <OverdueBanner count={d.overdueReturns} /> : null}
+          <DriverModeLink />
           <HomeBody d={d} featuredUntil={vendor.data?.featuredUntil ?? null} />
         </ScrollView>
       )}
     </QueryView>
+  );
+}
+
+/**
+ * The way into driver mode for somebody who is both.
+ *
+ * `routeFor` only sends a person to `/driver` when they have **no** business of their own, which is
+ * right for a driver who logs into this app and would otherwise land on "register your business".
+ * But a tent-house owner who also drives their own lorry has a vendor profile, so that rule never
+ * fires for them and there was no link anywhere — their stops existed and were unreachable.
+ *
+ * Nothing is shown to a vendor who is not a driver: the query answers `isDriver: false` for them
+ * (and for an error), so this is one quiet request and then nothing.
+ */
+function DriverModeLink() {
+  const { t } = useTranslation();
+  const driver = useDriverProfile();
+  if (!driver.data?.isDriver) return null;
+  return (
+    <View style={styles.overdue}>
+      <Notice tone="info" icon="car" title={t('driverMode.title')}>
+        <Txt size="sm">{t('driverMode.body')}</Txt>
+        <LinkButton testID="open-driver-mode" label={t('driverMode.cta')} onPress={() => router.push('/driver')} />
+      </Notice>
+    </View>
+  );
+}
+
+function OverdueBanner({ count }: { count: number }) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.overdue}>
+      <Notice tone="warning" icon="clock" title={t('home.overdueTitle', { count })}>
+        <Txt size="sm">{t('home.overdueBody')}</Txt>
+        <LinkButton label={t('home.overdueCta')} onPress={() => router.navigate('/bookings')} />
+      </Notice>
+    </View>
   );
 }
 
@@ -216,6 +258,7 @@ function FeaturedCard({ until }: { until: string | null }) {
 }
 
 const styles = StyleSheet.create({
+  overdue: { paddingHorizontal: space.lg, paddingTop: space.lg },
   header: { backgroundColor: c.indigo, paddingHorizontal: space.xl, paddingBottom: space.xxl, borderBottomLeftRadius: radius.xl, borderBottomRightRadius: radius.xl, gap: space.lg },
   headRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, width: '100%', maxWidth: 760, alignSelf: 'center' },
   tiles: { flexDirection: 'row', gap: space.sm, width: '100%', maxWidth: 760, alignSelf: 'center' },

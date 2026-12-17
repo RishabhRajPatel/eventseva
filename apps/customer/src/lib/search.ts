@@ -32,7 +32,8 @@ export function matchCategory(text: string, categories: Pick<Category, 'slug' | 
   return null;
 }
 
-export const BUDGETS = [500_000, 2_500_000, 10_000_000] as const; // ₹5,000 · ₹25,000 · ₹1,00,000 (paise)
+// The budget steps are shared with the website's filter sidebar, so both offer the same ones.
+export { BUDGETS } from '@eventseva/app-shared';
 export type SortOrder = 'popular' | 'priceLow' | 'rating';
 
 export interface Filters {

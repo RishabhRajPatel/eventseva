@@ -1,0 +1,2436 @@
+/* EventSeva website: one global stylesheet. The palette is the one both apps use
+   (packages/app-shared/src/theme.ts, from design/Main.dc.html), so a vendor's page looks the same
+   on a phone and in a browser. Light-only, like the design boards. */
+
+:root {
+  --royal: #263baa;
+  /* Hovered primary button. Same value as the panel (docs/UX.md names no hover colour). */
+  --royal-hover: #1b2b80;
+  /* The Partner app's dark surface; the vendor dashboard uses it for the same reason. */
+  --indigo: #312e81;
+  --ink: #23262f;
+  --cream: #fff4d6;
+  --lavender: #e8deff;
+  --lilac: #d9b8ff;
+  --peach: #ffd6a5;
+  --mint: #b7f7d4;
+  --mint-light: #ddfbef;
+  --white: #ffffff;
+  --muted: #4a4e5c;
+  /* Borders that must be seen (inputs, unselected chips): 3:1 on white and cream (WCAG 1.4.11).
+     The exact value is set by docs/UX.md §2 — 3.7:1 on white. */
+  --line: #8a78cf;
+  --line-soft: #e4dcf5;
+  /* A field that is switched off, and the shimmer while a list loads. */
+  --surface-muted: #f6f4fb;
+  --danger: #b42318;
+  --danger-bg: #fde8e7;
+  --success-ink: #0b5c36;
+  --warning-ink: #7a3e00;
+  --warning-bg: #fff6e8;
+
+  /* The smallest step: a corner that is softened rather than rounded. For the long rows of a
+     results list, where a 16px corner on every card turns a column of them into a row of pills. */
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.625rem;
+  --radius: 0.75rem;
+  --radius-lg: 1rem;
+  /* The offer card on the boards: 1.125rem on a phone, 1.25rem on a tablet. */
+  --radius-xl: 1.25rem;
+  --radius-pill: 999px;
+  --focus: 0 0 0 3px var(--white), 0 0 0 5px var(--royal);
+  --shadow: 0 1px 2px rgb(35 38 47 / 8%), 0 4px 12px rgb(35 38 47 / 6%);
+  --shadow-lg: 0 2px 6px rgb(35 38 47 / 10%), 0 12px 32px rgb(35 38 47 / 10%);
+  /* One width for the header, the content and the footer. At 1200px a 1920 screen was left with
+     705px of blank gutter, which is what this is for: a cap generous enough that a card grid gets
+     five or six columns, with the real limiting factor being the padding below rather than a
+     number chosen for a laptop. */
+  --page: 96rem;
+  /* The vendor dashboard: tables and dense grids, and no hero to sit beside. */
+  --page-wide: 110rem;
+  /* Breathing room at the edges, scaled to the screen: 32px on a phone, 80px on a desktop —
+     twice what it was. */
+  --gutter: clamp(2rem, 6vw, 5rem);
+  --header-height: 4rem;
+
+  /* Type scale. docs/UX.md §1 says sizes come only from the scale, never one-off — the apps read
+     them from `text` in packages/app-shared/src/theme.ts and these are the same steps. Three are
+     browser-only: a phone's scale jumps 13 -> 15, which is too coarse for a dense page, so 14, 18
+     and 22 exist here and are named so they cannot be mistaken for an app step. */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-label: 0.875rem;
+  --text-md: 0.9375rem;
+  --text-base: 1rem;
+  --text-subhead: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-lead: 1.375rem;
+  --text-xxl: 1.5rem;
+  --text-display: 1.75rem;
+  --text-hero: 2rem;
+
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  /*
+   * A belt-and-braces guard: nothing may ever scroll the page sideways.
+   *
+   * `clip`, not `hidden` — and the difference matters. `overflow: hidden` on an ancestor turns
+   * that ancestor into a scroll container, which silently breaks `position: sticky` on the header
+   * inside it. `clip` stops the scrolling without creating one, so the header keeps sticking.
+   */
+  overflow-x: clip;
+}
+
+/* The page is a column: header, content, footer. `main` takes the slack, so on a short page the
+   footer rests at the bottom of the viewport and on a long one it follows the content — in both
+   cases in the flow, never positioned over it. */
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+  /* Reaching the top or the bottom stops there, instead of chaining into the browser's own
+     overscroll bounce or a pull-to-refresh halfway through a list. */
+  overscroll-behavior-y: contain;
+}
+body > main {
+  flex: 1 0 auto;
+}
+
+html {
+  /* Anchor links and "skip to content" must not land under the sticky header. */
+  scroll-padding-top: calc(var(--header-height) + 1rem);
+  /* Jumping to an anchor glides rather than teleporting, so it is clear the page moved and
+     where to. Switched off below for anyone who asked for less motion. */
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  background: var(--cream);
+  color: var(--ink);
+  font-family: var(--font-body), 'Lato', system-ui, sans-serif;
+  font-size: var(--text-base);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  line-height: 1.2;
+  font-family: var(--font-display), Georgia, serif;
+  font-weight: 700;
+}
+
+h1 {
+  font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.25rem);
+}
+h2 {
+  font-size: clamp(1.25rem, 1.05rem + 0.9vw, 1.625rem);
+}
+h3 {
+  font-size: var(--text-subhead);
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--royal);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+  border-radius: var(--radius-sm);
+}
+
+/* ---- layout ---- */
+
+/* The common parent every page's sections sit in. `width: min(100%, …)` rather than a bare
+   max-width so it fills what is there and caps only on a large screen; the gutter is the only
+   thing holding content off the edges. */
+.page {
+  width: min(100%, var(--page));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+  padding-block: 1.5rem 4rem;
+}
+
+/* Three narrower containers, named rather than written into fifteen screens as inline styles at
+   six different values. A list or a grid wants the full width; a form and a page of prose do not —
+   a single column of text at 1200px is unreadable, so these stay deliberately narrow. */
+.page-narrow {
+  --page: 26rem;
+}
+.page-form {
+  --page: 40rem;
+}
+.page-read {
+  --page: 48rem;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.spread {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Cards in a responsive grid: 1 column on a phone, filling out to 4 on a desktop. */
+.grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+}
+
+.grid-wide {
+  display: grid;
+  gap: 1rem;
+  /* min(…, 100%): at 320px a bare 20rem track is wider than the column it sits in, and the
+     card pushed the whole page into a horizontal scroll. */
+  grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));
+}
+
+/* A main column with a sidebar that drops below it on narrow screens. */
+.with-aside {
+  display: grid;
+  gap: 1.5rem;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 60rem) {
+  .with-aside {
+    grid-template-columns: minmax(0, 1fr) 20rem;
+  }
+  .with-aside > .aside {
+    position: sticky;
+    top: calc(var(--header-height) + 1rem);
+  }
+}
+
+/* ---- surfaces ---- */
+
+.card {
+  background: var(--white);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  padding: 1rem;
+  box-shadow: var(--shadow);
+}
+
+.card-flat {
+  background: var(--white);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  padding: 0.875rem;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: var(--text-label);
+}
+
+.tiny {
+  font-size: var(--text-sm);
+}
+
+.price {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+hr.rule {
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  margin: 0.875rem 0;
+}
+
+/* ---- controls ---- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  /* 48px: the same minimum touch target the apps use. */
+  min-height: 3rem;
+  padding: 0 1.125rem;
+  /* 0.75rem, not a pill: design/Main.dc.html draws buttons as rounded rectangles and the apps use
+     the same (radius.md = 12dp). A pill here made the website the odd one out. Chips and status
+     pills stay round — those are pills on the boards too. */
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  background: var(--royal);
+  color: var(--white);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--royal-hover);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background: var(--white);
+  color: var(--royal);
+  border-color: var(--line);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--lavender);
+}
+
+.btn-danger {
+  background: var(--white);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+}
+
+.btn-small {
+  min-height: 2.25rem;
+  padding: 0 0.875rem;
+  font-size: var(--text-label);
+}
+
+.btn-block {
+  width: 100%;
+}
+
+label.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.field .help {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: var(--text-label);
+}
+
+input[type='text'],
+input[type='tel'],
+input[type='number'],
+input[type='date'],
+input[type='time'],
+input[type='search'],
+input[type='email'],
+select,
+textarea {
+  font: inherit;
+  color: var(--ink);
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.6875rem 0.75rem;
+  min-height: 3rem;
+  width: 100%;
+}
+
+textarea {
+  min-height: 6rem;
+  resize: vertical;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  background: var(--surface-muted);
+  color: var(--muted);
+}
+
+/* Chips: choices, filters, time slots. A real radio/checkbox sits under each one. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  /* 44px, not 40: a chip is a filter a thumb taps (WCAG 2.5.5, docs/UX.md §3). */
+  min-height: 2.75rem;
+  padding: 0 0.875rem;
+  border-radius: var(--radius-pill);
+  /* 1.5px: docs/UX.md §2. Lavender is too faint for the edge of a control. */
+  border: 1.5px solid var(--line);
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-md);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.chip:hover:not(:disabled) {
+  background: var(--lavender);
+}
+
+/* docs/UX.md §2: lilac fill, a 2dp royal border and a ✓. The tick is not decoration — selection
+   must never be carried by colour alone, which is what a colour-blind user is left with otherwise.
+   The apps already draw it (Form.tsx, ItemOption.tsx); the website did not. */
+.chip[aria-pressed='true'],
+.chip.selected {
+  background: var(--lilac);
+  border-color: var(--royal);
+  border-width: 2px;
+  font-weight: 700;
+}
+.chip[aria-pressed='true']::before,
+.chip.selected::before {
+  content: '✓';
+  font-weight: 700;
+  /* Out of the text flow so the label does not shift when it appears. */
+  margin-inline-end: 0.125rem;
+}
+
+.chip:disabled {
+  /* 40%, as docs/UX.md §2 sets it. */
+  opacity: 0.4;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+/* ---- results pages -------------------------------------------------------------------------
+   A list to decide from, rather than a wall to scan: how it is ordered across the top, what
+   narrows it down the side, and one wide row per vendor.                                      */
+
+/* The geometry, in one place rather than as similar numbers on each results page.
+                                 1168 = 17.875rem sidebar + 1rem gap + the rest
+   A results page is deliberately narrower than the rest of the site: a row of vendors is read
+   left to right, and at the site's full 96rem the eye has to travel the width of the screen
+   between a vendor's name and their price. */
+.results {
+  /* 73rem row = 1168px: 285.8 filters + 16 gap + 866.2 results. The three reconcile exactly, and
+     all three are in rem — 17.8625rem is 285.8px at the default root size, and stays in
+     proportion with the text when someone has set a larger one. A px track would not. */
+  --results-row: 73rem;
+  --results-sidebar: 17.8625rem;
+  --results-gap: 1rem;
+  /* Roughly the pinned bar's height — what the sticky sidebar has to clear. It wraps on a narrow
+     screen, where the sidebar is not sticky anyway, so an approximation is enough. */
+  --results-bar-h: 4.5rem;
+  /* The container is 79.4rem (1270.4px) of *content*, so the gutters are added on top rather than
+     taken out of it — otherwise the 73rem row could never fit inside it and the three widths
+     would not reconcile. It also makes the row and the search bar above it line up at every
+     width: both come out at (window − 2 gutters), capped at 73rem. */
+  --page: calc(79.4rem + 2 * var(--gutter));
+}
+
+/* Two stages, with no scroll listener: at the top of the page the site header and the search bar
+   are both in view; as the page scrolls the header goes with it and the search bar takes the top
+   of the screen. Only a results page gives up its header this way — everywhere else the header is
+   the site's navigation and stays pinned.
+
+   `:has()` is what lets a page opt out of a layout's styling without the layout knowing which
+   route rendered. Sticky is fragile by ancestor (a transform, filter or overflow on any parent
+   silently breaks it) — `html`/`body` use `overflow-x: clip`, which does not create a scroll
+   container, specifically so this keeps working. */
+@media (min-width: 64rem) {
+  body:has(.results) .site-header {
+    position: static;
+  }
+}
+
+/* A grid, not flex, and `minmax(0, 1fr)` + `min-w-0` as a pair: a bare `fr` track takes an
+   automatic content minimum, so one horizontally scrolling child (the sort strip) would widen the
+   track and push the whole page sideways. The cap and the floor are both needed. */
+.results-row {
+  display: grid;
+  gap: var(--results-gap);
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: var(--results-row);
+  margin-inline: auto;
+  width: 100%;
+}
+@media (min-width: 64rem) {
+  .results-row {
+    grid-template-columns: var(--results-sidebar) minmax(0, 1fr);
+  }
+}
+.results-column {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+/* Stacked, the results come first. The filters are in the DOM before them — a screen reader and
+   the keyboard should meet "what narrows this list" before the list — but a phone must not open
+   on a screenful of filter controls with the vendors below the fold. */
+@media (max-width: 63.99rem) {
+  .results-column {
+    order: -1;
+  }
+}
+
+/* The sidebar is rendered whether or not there are results. A conditional aside would leave the
+   results column as the grid's only child, which drops it into the narrow filter track. */
+.results-aside {
+  min-width: 0;
+}
+@media (min-width: 64rem) {
+  .results-aside {
+    position: sticky;
+    /* Clears the pinned search bar, which is the only thing above it once the page has scrolled. */
+    top: calc(var(--results-bar-h) + 1rem);
+    /* Taller than the screen is the case that matters: a pinned column longer than the viewport
+       hides everything below the fold, so it scrolls inside itself instead. */
+    max-height: calc(100svh - var(--results-bar-h) - 2rem);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    /* No scrollbar drawn beside the filters: it sits right against the results and reads as a rule
+       between the two columns. The column still scrolls — by wheel, touch and keyboard — and only
+       does so at all when the filter list is longer than the screen. */
+    scrollbar-width: none;
+  }
+  .results-aside::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* The search that produced the page, kept within reach. It pins under the site header rather than
+   replacing it: the header is this site's only navigation, and a customer halfway down a list
+   should not have to scroll back up to leave. */
+/* A band across the whole window, flush against the header above it — not a card floating on the
+   page background. It is a child of `.results` rather than of `.page` precisely so it can be: it
+   needs no viewport-unit trick to escape the page's gutters, and because its inner row is centred
+   the same way `.page` is, the fields stay lined up with the list underneath. */
+.results-bar {
+  position: sticky;
+  /* The header has scrolled away by the time this matters, so the bar owns the top of the screen. */
+  top: 0;
+  /* Above the header it replaces, and below the filter sheet that covers the page. */
+  z-index: 40;
+  background: var(--white);
+  border-bottom: 1px solid var(--line-soft);
+  padding-block: 0.75rem;
+  padding-inline: var(--gutter);
+}
+
+/* Stacked, the bar is four boxes tall. Pinning that would leave a phone looking at the search it
+   already ran instead of the results, so below the desktop width it scrolls away — and the site
+   header, which is the only navigation there, keeps the top of the screen instead. */
+@media (max-width: 63.99rem) {
+  .results-bar {
+    position: static;
+  }
+}
+
+/* The bar is the page's top edge, so the content below starts from it. */
+.results > .page {
+  padding-block-start: 1rem;
+}
+/* A white band across the content, with the fields themselves kept to the results width so the
+   bar lines up with the list under it. */
+.results-bar-inner {
+  display: flex;
+  align-items: stretch;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  max-width: var(--results-row);
+  margin-inline: auto;
+  width: 100%;
+}
+
+/* Each field is its own box: a small label over a large value, the same shape as the search card
+   on the landing page, shrunk to one row. */
+.results-bar-field {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.125rem;
+  flex: 1 1 11rem;
+  min-width: 0;
+  padding: 0.4375rem 0.875rem;
+  min-height: 4rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--white);
+}
+.results-bar-field:focus-within {
+  border-color: var(--royal);
+  background: var(--lavender);
+}
+.results-bar-field > span {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.results-bar-field input,
+.results-bar-field select {
+  border: 0;
+  padding: 0;
+  min-height: 2rem;
+  width: 100%;
+  background: transparent;
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--ink);
+  text-overflow: ellipsis;
+}
+/* A placeholder is a hint, not a value: it must never be mistaken for a filled field. */
+.results-bar-field input::placeholder {
+  font-size: var(--text-label);
+  font-weight: 400;
+  color: var(--muted);
+}
+.results-bar-field input:focus-visible,
+.results-bar-field select:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+/* The one fact on the row that is not a control, drawn as the value it is. Written as a child
+   selector so it outweighs the label rule above, which matches any direct span. */
+.results-bar-field > .results-bar-value {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 2rem;
+}
+
+.results-bar .btn {
+  flex: 0 1 11rem;
+  min-height: 4rem;
+  font-size: var(--text-lead);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+/* The orders. A tab strip that reflows to two lines stops reading as one set of choices, so it
+   scrolls inside itself instead. */
+.sorts {
+  display: flex;
+  align-items: stretch;
+  /* 62px, and rounded where the cards below are square: the strip is one control, the cards are a
+     list of things. */
+  min-height: 3.875rem;
+  background: var(--white);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  /* No padding: the hairlines between the orders run the full height of the strip. */
+  overflow: hidden;
+}
+.sorts-track {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sorts-track::-webkit-scrollbar {
+  display: none;
+}
+
+/* The orders share the row when they fit (`1 0 auto` — grow, never shrink) and scroll when they
+   do not, rather than one of them being squeezed until its label wraps. */
+.sort {
+  position: relative;
+  z-index: 0;
+  flex: 1 0 auto;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 1.25rem;
+  color: var(--ink);
+  font-size: var(--text-md);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* A hairline between every pair — never before the first, and not skipped beside the selected
+   one. Drawn as a pseudo-element so it runs the full height of the strip while the fill below
+   stays inset. */
+.sort + .sort::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 1px;
+  background: var(--line-soft);
+}
+
+/* The chosen order: an inset rounded fill behind the label, bold, in the accent. Weight is what
+   finds it at a glance; the fill is what holds it. */
+.sort.selected {
+  color: var(--royal);
+  font-weight: 700;
+}
+.sort:hover::after,
+.sort.selected::after {
+  content: '';
+  position: absolute;
+  inset: 0.3125rem 0.25rem;
+  z-index: -1;
+  border-radius: var(--radius-sm);
+  background: var(--lavender);
+}
+
+/* The arrows exist only where the strip can actually overflow. Below the desktop breakpoint four
+   orders do not fit; above it they do, and an arrow that scrolls nothing is a dead control. */
+/* Always on the strip, so it is the same control at every width and when a fifth order is added.
+   Enabled only when there is somewhere to scroll to — see SortStrip.tsx. */
+.sorts-arrow {
+  flex: 0 0 auto;
+  /* Same 44px floor as the chips it scrolls. */
+  width: 2.75rem;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--royal);
+  font-size: var(--text-xl);
+  cursor: pointer;
+}
+.sorts-arrow:hover:not(:disabled) {
+  background: var(--lavender);
+}
+.sorts-arrow:disabled {
+  /* 40%, as docs/UX.md §2 sets it; a plain cursor, because nothing is broken — there is simply
+     nothing past the end of the row. */
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* What is narrowing the list right now, each one removable on its own. Without these the only way
+   back from four filters is "clear all", which throws away the three that were wanted. */
+.active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.active-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-pill);
+  background: var(--lavender);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: var(--text-label);
+  text-decoration: none;
+}
+.active-filter:hover {
+  background: var(--lilac);
+}
+.active-filter .x {
+  font-weight: 700;
+  color: var(--royal);
+}
+
+/* ---- type on a results page ----------------------------------------------------------------
+   Lato, not the brand serif. Playfair is kept for the heading of a page *about* something — the
+   home page, a vendor, a package — while a filtered list is interface text: a name that has to be
+   compared against nineteen others reads better in the face the rest of the row is set in.
+
+   Sizes are steps on the scale (docs/UX.md §1), never one-off numbers. Where the reference asks
+   for 30px, the scale's display step is 28 and the scale wins. */
+.results h1,
+.results h2,
+.results h3,
+.vrow-name {
+  font-family: var(--font-body), 'Lato', system-ui, sans-serif;
+}
+.results h1 {
+  font-size: var(--text-display);
+  font-weight: 700;
+}
+
+/* The results themselves: one column of rows, not a grid of cards. */
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+/* photo | who they are | what it costs. Below 48rem the three stack, so the phone reads the row
+   top to bottom in the same order the eye takes it on a desktop. */
+/* Square corners and a hairline, no shadow: twenty rounded, floating cards in a column read as
+   twenty separate pages. The border is what separates them; the hover is what picks one out. */
+.vrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--white);
+  border: 1px solid var(--line-soft);
+  padding: 1rem;
+  gap: 1rem;
+}
+.vrow:hover {
+  border-color: var(--royal);
+  box-shadow: var(--shadow);
+}
+/* photo | details, then the price column once there is room for all three.
+   16.8125rem = 269px photo track, 15rem = 240px price track. A floor, never a fixed height: every
+   row shares the same 15.4375rem (247px) so a sparse listing still looks uniform, and one with a
+   two-line name grows instead of being clipped. */
+@media (min-width: 40rem) {
+  .vrow {
+    /* 14.8125rem = 237px: the photo box itself. The reference's 269px photo column includes its
+       own 16px padding either side; here the card's own padding does that job, so the track is
+       the picture. */
+    grid-template-columns: 14.8125rem minmax(0, 1fr);
+    align-items: start;
+  }
+}
+@media (min-width: 64rem) {
+  .vrow {
+    grid-template-columns: 14.8125rem minmax(0, 1fr) 15rem;
+    min-height: 15.4375rem;
+  }
+}
+
+/* A letterbox rather than the 4:3 a vendor's photo is stored at: three rows of 4:3 at this width
+   is a screenful and a half of pictures before the second vendor. The photo is padded into the
+   frame, never cropped to fit it. */
+.vrow-photo {
+  position: relative;
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+/* The photo itself, not the badge sitting on top of it. 237 × 192 inside the 269px track. */
+.vrow-photo {
+  align-self: start;
+}
+.vrow-photo > .thumb {
+  aspect-ratio: 237 / 192;
+  width: 100%;
+  object-fit: cover;
+}
+/* On the photo rather than beside the name: it is a fact about the listing, and the name's line is
+   for the name. */
+.vrow-flag {
+  position: absolute;
+  inset-block-start: 0.5rem;
+  inset-inline-start: 0.5rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--indigo);
+  color: var(--white);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.vrow-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+/* The vendor's name. A long one takes a second line, never a third — that clamp is part of what
+   bounds the row's height. */
+.vrow-name {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.3;
+}
+.vrow-name a {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+/* Where they are, then what they do: both metadata, one step under the name. */
+.vrow-where,
+.vrow-kind {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+/* Two lines of the vendor's own words. Clamped rather than cut by the server, so the full text is
+   still in the HTML for a reader that wants it. */
+.vrow-about {
+  font-size: var(--text-md);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.vrow-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-top: 0.125rem;
+}
+.tag {
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--line-soft);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* The money column. On a desktop it is right-aligned against the card's edge, which is where a
+   price column belongs; stacked on a phone it reads left like everything above it. */
+.vrow-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+@media (min-width: 64rem) {
+  .vrow-side {
+    align-items: flex-end;
+    text-align: end;
+    border-inline-start: 1px solid var(--line-soft);
+    align-self: stretch;
+    /* The rule runs the full height of the card, top edge to bottom edge: it separates two columns,
+       so it has to reach as far as they do. Pulling back the card's own padding is what lets it. */
+    margin-block: -1rem;
+    padding: 1rem 0 1rem 1rem;
+  }
+  /* The rating reads at the top of the column and the price under it; the action belongs at the
+     foot of the card, level with the bottom of the photo, not tucked under the rating. */
+  .vrow-side .btn {
+    margin-block-start: auto;
+  }
+}
+/* The one action on the row, wide enough to read as the thing to press. */
+.vrow-side .btn {
+  min-width: 8.75rem;
+}
+/* The number the row is being compared on, at the scale's display step. Bold (700) — Lato has no
+   true 800, so "extrabold" would silently resolve to the same weight anyway. */
+.vrow-price {
+  font-size: var(--text-display);
+  line-height: 1.2;
+}
+
+/* The sidebar is a list to read down, not a form to fill in: more room per row, headings that
+   carry weight, and one rule between groups. */
+/* One quiet white surface, not a heavy bordered card: the sections separate themselves with
+   full-width rules. */
+.filter-sheet-panel {
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--radius-lg);
+  padding: 1.25rem 1rem;
+  gap: 1.5rem;
+}
+
+/* A fieldset's own border and padding would put a box around every group. The rule between groups
+   is drawn as a pseudo-element instead, because a `border-top` on a fieldset renders *through* its
+   legend — which is what put a line across each heading. */
+.filter-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  /* Rows sit close together; the heading is what has room above it. */
+  gap: 0.125rem;
+}
+
+/* How many filters are on, and the way off. Sits above the first section, where "Filters" used
+   to be — a count is worth the line, a label naming the obvious is not. */
+.filters-applied {
+  gap: 0.5rem;
+}
+
+/* Headings, not labels: these name the sections of a sidebar someone scans. The rule between
+   groups is the legend's own top border — a `border-top` on the fieldset would render *through*
+   the legend, which is what drew a line across each heading. */
+.filter-group > legend,
+.filters-title {
+  font-size: var(--text-subhead);
+  font-weight: 700;
+  color: var(--ink);
+  padding: 0;
+}
+.filter-group > legend {
+  width: 100%;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 1.5rem;
+  margin-bottom: 0.625rem;
+}
+
+/* The locality search: one tall field with the glyph inside it, no label above — the placeholder
+   says what it takes, and the accessible name is on the input itself. */
+.filter-search {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.875rem;
+  min-height: 3.375rem;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--white);
+}
+.filter-search:focus-within {
+  box-shadow: var(--focus);
+}
+.filter-search > span {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+.filter-search input,
+.filter-search input[type='search'] {
+  border: 0;
+  min-height: 0;
+  padding: 0;
+  width: 100%;
+  background: transparent;
+  font-size: var(--text-md);
+}
+.filter-search input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* One filter: the box, the label, and how many vendors it would leave. The whole row is the
+   label, so the count is part of the click target rather than a number beside it. */
+/* A filter row is a label to scan, not body copy: one step down from the section heading above
+   it, which is what keeps the group readable as a group. */
+.facet {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.5rem;
+  font-size: var(--text-md);
+  cursor: pointer;
+}
+.facet input {
+  /* 22px: the default 13px box is well below a comfortable target, and this is a control people
+     hit repeatedly while narrowing a list. Kept native, so keyboard and screen readers work. */
+  width: 1.375rem;
+  height: 1.375rem;
+  accent-color: var(--royal);
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+/* Apply, and Clear beside it once there is something to clear. */
+.filter-sheet-actions {
+  display: flex;
+  gap: 0.75rem;
+  padding-top: 0.25rem;
+}
+.filter-sheet-actions > * {
+  flex: 1 1 0;
+}
+
+/* ---- the filters on a phone ----------------------------------------------------------------
+   A sidebar below twenty results is a sidebar nobody finds. On a narrow screen the same form
+   becomes a sheet: a button that opens it, the filters over the page, and the two things wanted
+   at the end of filtering pinned to the bottom.
+
+   It is a <details>, so it opens and closes with no JavaScript at all. */
+.filter-sheet > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  padding: 0 1.125rem;
+  border-radius: var(--radius);
+  border: 1.5px solid var(--line);
+  background: var(--white);
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.filter-sheet > summary::-webkit-details-marker {
+  display: none;
+}
+@media (min-width: 64rem) {
+  /* On a desktop the filters are simply there: the opener goes, and the panel is shown whether or
+     not the <details> was ever opened. Both rules are needed — the browser hides a closed
+     details' content through `content-visibility` on `::details-content`, which a `display` on
+     the child alone does not override. */
+  .filter-sheet > summary {
+    display: none;
+  }
+  .filter-sheet > .filter-sheet-panel {
+    display: flex;
+  }
+  .filter-sheet::details-content {
+    content-visibility: visible;
+  }
+}
+@media (max-width: 63.99rem) {
+  .filter-sheet[open] > .filter-sheet-panel {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 40;
+    max-height: 85svh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    box-shadow: var(--shadow-lg);
+    padding-bottom: 5rem;
+  }
+  /* Apply and Clear stay in view however far down the filters the customer has scrolled. */
+  .filter-sheet[open] .filter-sheet-actions {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 41;
+    display: flex;
+    gap: 0.75rem;
+    padding: 0.75rem var(--gutter);
+    background: var(--white);
+    border-top: 1px solid var(--line-soft);
+  }
+  .filter-sheet[open] .filter-sheet-actions > * {
+    flex: 1 1 0;
+  }
+}
+
+/* Where a page sits, above its heading — home › services › this one. The separators are
+   decoration, so they are hidden from readers and the links carry the meaning; it wraps rather
+   than scrolling, because a trail that runs off the side of a phone leads nowhere. */
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+/* Underlines on every step turn a trail into four links competing with the heading under it. The
+   colour change on hover is what marks them as links; the last step is where you are, so it is
+   not one. */
+.crumbs a {
+  color: inherit;
+  text-decoration: none;
+}
+.crumbs a:hover {
+  color: var(--royal);
+  text-decoration: underline;
+}
+.crumbs [aria-current='page'] {
+  color: var(--ink);
+}
+
+/* A chat message. It borrows the chip's shape but is not a control: it was written as a `.chip`
+   with `aria-pressed`, which is invalid on a span and, once selected chips grew a ✓, would have
+   put a tick on every message the user sent. */
+.bubble {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  padding: 0.375rem 0.875rem;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--line);
+  background: var(--white);
+  color: var(--ink);
+  font-size: var(--text-md);
+}
+.bubble-mine {
+  background: var(--lilac);
+  border-color: var(--royal);
+}
+
+/* ---- status ---- */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.625rem;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Fills are the ones docs/UX.md §1 names — mint and peach themselves, not their tints — so a
+   status reads the same here as on a phone. The ink colours were already right. */
+.badge-success {
+  background: var(--mint);
+  color: var(--success-ink);
+}
+
+.badge-waiting {
+  background: var(--peach);
+  color: var(--warning-ink);
+}
+
+.badge-danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.badge-neutral {
+  background: var(--lavender);
+  color: var(--ink);
+}
+
+.notice {
+  border-radius: var(--radius);
+  padding: 0.75rem 0.875rem;
+  font-size: var(--text-md);
+}
+
+.notice-error {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+
+.notice-warning {
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+  border: 1px solid var(--peach);
+}
+
+.notice-info {
+  background: var(--lavender);
+  color: var(--ink);
+}
+
+/* ---- header and footer ---- */
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--royal);
+  color: var(--white);
+  height: var(--header-height);
+}
+
+.site-header a {
+  color: var(--white);
+}
+
+.site-header-inner {
+  width: min(100%, var(--page));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.wordmark {
+  font-family: var(--font-display), Georgia, serif;
+  font-size: var(--text-lead);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  /* It is a link to the home page, so it needs a thumb-sized target like the rest. */
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+/* The bar scrolls inside itself whenever its links want more room than it has — at any width, not
+   below a chosen one. It used to scroll only under 60rem, and then the dashboard grew two more
+   links and pushed every page at 1024px sideways. `min-width: 0` is what lets a flex child shrink
+   below its content at all; with it, a nav that fits is untouched and one that does not scrolls. */
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+  min-width: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.site-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.site-header .wordmark {
+  flex: none;
+}
+
+.site-nav a,
+.site-nav button {
+  white-space: nowrap;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  /* 44px: these are the site's main navigation and on a phone they are tapped with a thumb.
+     2.5rem left them at 40, under both WCAG 2.5.5 and the 48dp the apps use. */
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: transparent;
+  color: var(--white);
+  font: inherit;
+  font-size: var(--text-md);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.site-nav a:hover,
+.site-nav button:hover {
+  background: rgb(255 255 255 / 15%);
+}
+
+/* On a phone the labels go; the icons and the cart count stay. The two word-only buttons — log out
+   and the language — leave the bar entirely, because both are on the account page and keeping them
+   here pushed search and the cart off the side of a 360px screen. */
+@media (max-width: 40rem) {
+  .site-nav .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .site-nav .nav-extra {
+    display: none;
+  }
+}
+
+/* The vendor dashboard. Indigo rather than royal blue, the same swap the Partner app makes, so a
+   vendor can tell at a glance which side of EventSeva they are on. */
+.partner-header {
+  background: var(--indigo);
+}
+
+.partner-nav a[aria-current='page'] {
+  background: rgb(255 255 255 / 22%);
+  font-weight: 700;
+}
+
+/* The scrolling itself is in the `.site-nav` rules above, which both headers share. The dashboard's
+   links are all words and there are more of them, so when the row has to scroll the first thing a
+   vendor sees is "Dashboard", not the end of it. */
+.partner-nav {
+  justify-content: flex-start;
+}
+
+.site-footer {
+  background: var(--white);
+  border-top: 1px solid var(--line-soft);
+  padding-block: 2rem;
+  margin-top: 3rem;
+}
+
+.site-footer-inner {
+  width: min(100%, var(--page));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+
+/* The brand, then the link columns. The brand gets twice the share of a column so its sentence
+   has somewhere to sit; everything falls to one column on a phone.
+   The track minimum is what decides how many fit: at 11rem a 1366 screen had room for five, and
+   with the brand taking two of them the last column wrapped to a row of its own. */
+.footer-top {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr));
+  gap: 2rem 1.5rem;
+}
+.footer-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+/* The brand takes two tracks only where a seventh column fits beside the five link columns —
+   1366 has room for six, and spanning there pushed the last column onto a row of its own. */
+@media (min-width: 90rem) {
+  .footer-brand {
+    grid-column: span 2;
+  }
+}
+.footer-brand .wordmark {
+  color: var(--royal);
+  min-height: 0;
+}
+.footer-about {
+  max-width: 24rem;
+}
+
+.footer-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  min-width: 0;
+}
+/* Small, spaced capitals, the way a footer column is labelled. */
+.footer-heading {
+  margin: 0;
+  font-family: var(--font-body), 'Lato', system-ui, sans-serif;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.footer-col a {
+  color: var(--muted);
+  text-decoration: none;
+  min-height: 1.75rem;
+  display: inline-flex;
+  align-items: center;
+}
+/*
+ * Thirteen stacked links a thumb has to hit one of: 1.75rem is 28px, which clears WCAG 2.5.8 but
+ * not the 44px of 2.5.5 or the 48dp docs/UX.md §3 asks for. A touch pointer, or a viewport narrow
+ * enough that the columns have stacked, gets the full target; a mouse keeps the compact column,
+ * where a 5px miss costs nothing.
+ */
+@media (pointer: coarse), (max-width: 48rem) {
+  .footer-col a,
+  .footer-bottom a {
+    min-height: 2.75rem;
+    /* min-height does nothing to an inline box, and the legal links are inline. */
+    display: inline-flex;
+    align-items: center;
+  }
+}
+.footer-col a:hover {
+  color: var(--royal);
+  text-decoration: underline;
+}
+
+/* What the site actually guarantees — on its own band between two rules. */
+.footer-badges {
+  list-style: none;
+  margin: 2rem 0 0;
+  padding: 1.5rem 0 0;
+  border-top: 1px solid var(--line-soft);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  gap: 1rem 1.5rem;
+}
+.footer-badges li {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-size: var(--text-label);
+}
+.footer-badge-icon {
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: var(--lavender);
+  color: var(--royal);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-label);
+  font-weight: 700;
+}
+
+.footer-bottom {
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  font-size: var(--text-sm);
+}
+.footer-bottom nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+}
+.footer-bottom a {
+  color: var(--muted);
+  text-decoration: none;
+}
+.footer-bottom a:hover {
+  color: var(--royal);
+  text-decoration: underline;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+}
+
+.skip-link:focus {
+  left: 1rem;
+  top: 0.5rem;
+  z-index: 30;
+  background: var(--white);
+  color: var(--royal);
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--radius-sm);
+  font-weight: 700;
+}
+
+/* ---- pictures ---- */
+
+/* Square corners: the card around it is what is rounded, and rounding the picture too left a
+   second curve inside the first. */
+.thumb {
+  background: var(--lavender);
+  object-fit: cover;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+}
+
+.thumb-wide {
+  aspect-ratio: 16 / 9;
+}
+
+.avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: var(--lavender);
+  object-fit: cover;
+  flex: none;
+}
+
+/* ---- tables that must not push the page sideways ---- */
+
+.table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-md);
+}
+
+table.data th,
+table.data td {
+  text-align: left;
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--line-soft);
+  white-space: nowrap;
+}
+
+table.data th {
+  font-size: var(--text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+table.data td.wrap {
+  white-space: normal;
+  min-width: 12rem;
+}
+
+table.data td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- loading ---- */
+
+.skeleton {
+  background: linear-gradient(90deg, var(--lavender) 25%, var(--surface-muted) 37%, var(--lavender) 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.2s ease-in-out infinite;
+  border-radius: var(--radius);
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- uploads (docs/UX.md §6): one line per file, its own progress and its own cancel ---- */
+
+.uploads {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.upload-row {
+  background: var(--white);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.upload-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+/* A long file name must not push the status badge off a narrow screen. */
+.upload-name {
+  font-size: var(--text-label);
+  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-bar {
+  width: 100%;
+  height: 0.5rem;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--lavender);
+  overflow: hidden;
+}
+.upload-bar::-webkit-progress-bar {
+  background: var(--lavender);
+  border-radius: var(--radius-pill);
+}
+.upload-bar::-webkit-progress-value {
+  background: var(--royal);
+  border-radius: var(--radius-pill);
+}
+.upload-bar::-moz-progress-bar {
+  background: var(--royal);
+  border-radius: var(--radius-pill);
+}
+
+.upload-why {
+  color: var(--danger);
+}
+
+.upload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+
+/* ---- the home page, in the boards' language -------------------------------------------------
+   design/Home.dc.html is a 390 px phone and design/TabletHome.dc.html is 1194 px wide. The two
+   keep the same colours, the same radii and the same type hierarchy and only change how much sits
+   in a row — which is what this reads from them. The layout is the browser's own: the site keeps
+   its top navigation rather than growing the phone's bottom bar or the tablet's left rail.      */
+
+/* The royal block the phone board opens with: location, greeting, and the search inside it. */
+.home-hero {
+  background: var(--royal);
+  color: var(--white);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  padding: 1.75rem 1.25rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.home-hero h1 {
+  color: var(--white);
+  font-size: clamp(1.5rem, 1.2rem + 1.4vw, 2rem);
+}
+.home-place {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: var(--text-sm);
+}
+/* White, like the board's, and tall enough to be the page's main action. */
+.home-search {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 3rem;
+  padding: 0 0.875rem;
+  border-radius: var(--radius);
+  background: var(--white);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: var(--text-md);
+}
+
+/* Category tiles: a lavender square with the icon, the name under it. Four across on a phone,
+   eight on a wide screen, exactly as the two boards draw them. */
+.tiles {
+  display: grid;
+  /* Four across on a phone and eight on a wide screen is what the two boards show, but as a fill
+     rather than a fixed count: the row simply takes as many as will sit comfortably. */
+  grid-template-columns: repeat(auto-fill, minmax(min(4.5rem, 100%), 1fr));
+  gap: 0.75rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  text-align: center;
+  text-decoration: none;
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+/* The glyph scales with its tile rather than sitting at one size. */
+.tile-box > * {
+  font-size: clamp(1.25rem, 0.6rem + 2.2vw, 1.875rem);
+  line-height: 1;
+}
+/* The boards draw this 3.75rem square on a phone and a little larger on a tablet. Here it is the
+   column's own width with a square ratio, so it grows and shrinks with the screen instead of
+   being pinned to either number. */
+.tile-box {
+  width: 100%;
+  aspect-ratio: 1;
+  max-inline-size: 5.5rem;
+  border-radius: var(--radius-lg);
+  background: var(--lavender);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* "More" is the one tile drawn hollow. */
+.tile-more .tile-box {
+  background: var(--white);
+  border: 1px solid var(--lilac);
+}
+.tile:hover .tile-box {
+  background: var(--lilac);
+}
+
+/* The offer banner: lilac, a peach tag, a display-face line and an ink button. */
+.offer-card {
+  background: var(--lilac);
+  border-radius: var(--radius-xl);
+  padding: 1.125rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  align-items: flex-start;
+}
+@media (min-width: 48rem) {
+  .offer-card {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem;
+    padding: 1.5rem;
+  }
+}
+.offer-tag {
+  align-self: flex-start;
+  padding: 0.25rem 0.625rem;
+  border-radius: var(--radius-pill);
+  background: var(--peach);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+.offer-card h2 {
+  font-size: clamp(1.375rem, 1.2rem + 0.8vw, 1.5rem);
+}
+/* Ink, not royal: on lilac the dark button is the one that reads (the boards' own pairing). */
+.btn-ink {
+  background: var(--ink);
+  color: var(--white);
+  border-color: var(--ink);
+}
+.btn-ink:hover:not(:disabled) {
+  background: var(--royal);
+  border-color: var(--royal);
+}
+
+/* "Top vendors" with its "See all" on the same line. */
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+/* ---- the search hero ------------------------------------------------------------------------
+   A category strip over a full-width search card, in the pattern of the booking sites: a small
+   label above a large value in each cell, dividers rather than boxes, and one pill button
+   overlapping the card's bottom edge.
+
+   The geometry is proportional rather than pinned. The reference sizes it at 1160px and derives
+   six column widths from that; the ratios below are the same idea — `minmax(0, Nfr)` so the shares
+   survive any width, and `minmax`'s zero floor so a long value ellipsises instead of widening its
+   column. Colours and type come from the tokens above, not from the reference: EventSeva's accent
+   is royal, not the travel blue, and every size is a step on the scale.                        */
+
+.sx-outer {
+  /* The width it has always had. It is a child of the page's container now, like every other
+     section, so the left and right gutters come from there rather than from here. */
+  max-width: 75rem;
+  width: 100%;
+  margin-inline: auto;
+}
+
+/* The category strip: one white card, a cell per service. */
+.sx-nav {
+  background: var(--white);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 0.5rem 1.875rem;
+  display: flex;
+  gap: 0.25rem;
+  /* Below the desktop width the row scrolls inside itself rather than widening the page. */
+  overflow-x: auto;
+  /* Reaching the end of the strip must not start dragging the page sideways behind it. */
+  overscroll-behavior-x: contain;
+}
+
+.sx-nav-cell {
+  flex: 1 1 0;
+  min-width: 4.75rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.25rem;
+  padding: 0.5rem 0.25rem 0;
+  text-align: center;
+  text-decoration: none;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1.2;
+  border-bottom: 3px solid transparent;
+}
+.sx-nav-cell:hover {
+  color: var(--royal);
+}
+.sx-nav-cell[aria-current='page'] {
+  color: var(--royal);
+  border-bottom-color: var(--royal);
+}
+.sx-nav-icon {
+  font-size: 1.375rem;
+  line-height: 1;
+}
+
+/* The search card. `overflow: visible` so the button can hang off the bottom; the bottom padding
+   is what reserves the room for it, so the button never changes the card's height. */
+/* The button overhangs the bottom edge by 1.75rem, so the card carries that much margin below it:
+   the next section then measures from the button, not from the card. */
+.sx-card {
+  position: relative;
+  overflow: visible;
+  margin-top: 0.625rem;
+  margin-bottom: 2.75rem;
+  background: var(--white);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 0.6875rem 0.875rem 3.25rem;
+}
+
+/* What is being searched for, and a line of context on the right. */
+.sx-kinds {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0 0.25rem 0.25rem;
+}
+.sx-lead {
+  font-size: var(--text-label);
+  font-weight: 400;
+  font-family: var(--font-body), 'Lato', system-ui, sans-serif;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.sx-kinds-set {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+
+.sx-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.6fr) minmax(0, 1fr);
+  align-items: stretch;
+}
+@media (max-width: 60rem) {
+  .sx-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sx-field {
+  min-height: 7rem;
+  padding: 0.625rem 1.1875rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.625rem;
+  min-width: 0;
+  border: 0;
+  border-right: 1px solid var(--line-soft);
+  background: transparent;
+  text-align: start;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: var(--radius);
+}
+.sx-fields > :last-child {
+  border-right: 0;
+}
+@media (max-width: 60rem) {
+  .sx-field {
+    border-right: 0;
+    border-bottom: 1px solid var(--line-soft);
+    /* Stacked, the row no longer has to match a neighbour's height, so it takes what it needs. */
+    min-height: 0;
+    gap: 0.25rem;
+    padding: 0.875rem 1rem;
+  }
+  .sx-fields > :last-child {
+    border-bottom: 0;
+  }
+}
+/* Fill, never an outline: the cell is the control, so the whole of it lights up. */
+.sx-field:hover {
+  background: var(--lavender);
+}
+.sx-field:focus-within,
+.sx-field:focus-visible {
+  background: var(--lavender);
+}
+
+.sx-label {
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+.sx-field:hover .sx-label,
+.sx-field:focus-within .sx-label {
+  color: var(--royal);
+}
+/* 28px is the scale's display step. The reference uses 30; the scale wins. */
+.sx-value {
+  font-size: var(--text-display);
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sx-sub {
+  font-size: var(--text-label);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* An empty field must not look like a filled one, so a placeholder is small and plain. */
+.sx-value-empty {
+  font-size: var(--text-label);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* A text field that still has to look like the others. The element selectors for inputs above are
+   more specific than a bare class, so these are written to out-weigh them rather than to fight
+   them with !important. */
+.sx-field .sx-input,
+.sx-field input.sx-input {
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  width: 100%;
+  background: transparent;
+  font-size: var(--text-display);
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.15;
+}
+.sx-field .sx-input::placeholder {
+  font-size: var(--text-label);
+  font-weight: 400;
+  color: var(--muted);
+}
+.sx-field .sx-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.sx-field .sx-select,
+.sx-field select.sx-select {
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  width: 100%;
+  background: transparent;
+  font-size: var(--text-display);
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.15;
+  appearance: none;
+  cursor: pointer;
+}
+.sx-field .sx-select:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* Offer chips: one line that scrolls rather than wrapping. */
+.sx-offers {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 0.75rem 0.25rem 0;
+}
+.sx-offer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 0.5rem 0.625rem 0.625rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-soft);
+  background: var(--white);
+}
+.sx-offer-title {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--ink);
+}
+.sx-offer-sub {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* The one button, hanging half off the bottom edge. */
+.sx-go {
+  position: absolute;
+  left: 50%;
+  bottom: -1.75rem;
+  transform: translateX(-50%);
+  min-height: 3.5rem;
+  width: min(16.875rem, calc(100% - 2rem));
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: var(--royal);
+  color: var(--white);
+  font-size: var(--text-lead);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgb(38 59 170 / 28%);
+}
+.sx-go:hover {
+  background: var(--royal-hover);
+}
+
+/* A row that scrolls inside a white card should not carry the browser's default grey slab across
+   it. Thin, in the palette, and only as wide as it needs to be. */
+.sx-nav,
+.sx-offers {
+  scrollbar-width: thin;
+  scrollbar-color: var(--lilac) transparent;
+}
+.sx-nav::-webkit-scrollbar,
+.sx-offers::-webkit-scrollbar {
+  height: 0.375rem;
+}
+.sx-nav::-webkit-scrollbar-track,
+.sx-offers::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sx-nav::-webkit-scrollbar-thumb,
+.sx-offers::-webkit-scrollbar-thumb {
+  background: var(--lilac);
+  border-radius: var(--radius-pill);
+}
+
+/* ---- the four states (docs/UX.md §5) --------------------------------------------------------
+   Empty, loading, offline and error, drawn the way design/Empty.dc.html and Offline.dc.html draw
+   them: a tinted circle with one glyph, a heading, one sentence, and the way out.              */
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 3rem 1.5rem;
+  text-align: center;
+}
+.state-compact {
+  background: var(--white);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  padding: 1.75rem 1rem;
+  gap: 0.5rem;
+}
+
+.state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 7rem;
+  height: 7rem;
+  border-radius: 50%;
+  font-size: 3rem;
+  line-height: 1;
+}
+.state-compact .state-icon {
+  width: 3.5rem;
+  height: 3.5rem;
+  font-size: 1.5rem;
+}
+.state-lavender {
+  background: var(--lavender);
+}
+.state-peach {
+  background: var(--peach);
+}
+
+.state-title {
+  margin: 0;
+}
+.state-body {
+  max-width: 28rem;
+  color: var(--muted);
+}
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+  margin-top: 0.25rem;
+}
+
+/* ---- offline banner ---- */
+
+.offline-banner {
+  position: sticky;
+  top: var(--header-height);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem 1rem;
+  background: var(--peach);
+  color: var(--warning-ink);
+  font-size: var(--text-label);
+  font-weight: 700;
+}
+.offline-checking {
+  background: var(--lavender);
+  color: var(--royal);
+}
+
+/* ---- skeletons ---- */
+
+.skeleton {
+  display: block;
+}
+
+/* A moving shimmer is decoration; someone who asked for less motion still gets the placeholder. */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+
+/* The dashboard has no hero to line up with, and its tables and card grids have real use for the
+   width. Set once on its <main>; every `.page` inside inherits it. */
+.partner-main {
+  --page: var(--page-wide);
+}
+
+/* ---- a rail: one line of cards that scrolls sideways ----------------------------------------
+   The home page's shelves. Same behaviour as the category strip above it — the row scrolls inside
+   itself and never widens the page, and reaching its end does not start dragging the page.
+
+   The cards keep a fixed share of the width rather than stretching, so a partial card is visible
+   at the edge on a narrow screen: that peek is the only affordance saying there is more to the
+   right. A search results page stays a wrapping grid — a rail is for a shelf you glance along,
+   not for a list you are working through.                                                      */
+
+.rail {
+  display: flex;
+  gap: 1rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  /* Room for the cards' shadow, which an overflow container would otherwise cut off. */
+  padding: 0.25rem 0.25rem 0.75rem;
+  margin: -0.25rem -0.25rem -0.25rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lilac) transparent;
+}
+.rail::-webkit-scrollbar {
+  height: 0.375rem;
+}
+.rail::-webkit-scrollbar-track {
+  background: transparent;
+}
+.rail::-webkit-scrollbar-thumb {
+  background: var(--lilac);
+  border-radius: var(--radius-pill);
+}
+
+/*
+ * How many cards a rail shows at once. The card's width is worked out from that number and the
+ * gaps between them, so five across stays five across at any container width — the cards shrink
+ * and grow with the panel rather than a fixed size leaving a ragged edge.
+ *
+ * Fewer on smaller screens, and a fraction on a phone so the next card peeks past the edge —
+ * that peek is the only thing telling you the row scrolls.
+ */
+.rail {
+  --per: 1.15;
+  --rail-gap: 1rem;
+}
+@media (min-width: 30rem) {
+  .rail {
+    --per: 2.2;
+  }
+}
+@media (min-width: 48rem) {
+  .rail {
+    --per: 3;
+  }
+}
+@media (min-width: 64rem) {
+  .rail {
+    --per: 4;
+  }
+}
+@media (min-width: 80rem) {
+  .rail {
+    --per: 5;
+  }
+}
+
+.rail > * {
+  flex: 0 0 calc((100% - (var(--per) - 1) * var(--rail-gap)) / var(--per));
+  scroll-snap-align: start;
+}
+
+/* Packages carry more text, so two fewer across. */
+.rail-wide {
+  --per: 1.1;
+}
+@media (min-width: 48rem) {
+  .rail-wide {
+    --per: 2;
+  }
+}
+@media (min-width: 64rem) {
+  .rail-wide {
+    --per: 3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail {
+    scroll-behavior: auto;
+  }
+}
+
+/* ---- a section panel --------------------------------------------------------------------------
+   A section as its own surface: the heading, its link and the cards all sit inside one white
+   rounded box rather than loose on the page background. The cards inside keep their own border,
+   which is what separates them from the panel they are on.                                     */
+
+.panel {
+  background: var(--white);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  padding: clamp(1.25rem, 2.5vw, 2.5rem);
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+/* On a panel the cards need their edge to read, and the shadow is the panel's job now. */
+.panel .card {
+  box-shadow: none;
+}
+
+/* ---- rail arrows ---- */
+
+.rail-wrap {
+  position: relative;
+  /* The arrows sit over the first and last card, so the row keeps the panel's full width. */
+  min-width: 0;
+}
+
+.rail-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  border: 1px solid var(--line-soft);
+  background: var(--white);
+  color: var(--royal);
+  font-size: 1.5rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+}
+.rail-arrow:hover {
+  background: var(--lavender);
+}
+.rail-arrow-start {
+  left: -0.75rem;
+}
+.rail-arrow-end {
+  right: -0.75rem;
+}
+
+/* A touch screen swipes; an arrow would only be in the way. */
+@media (hover: none) {
+  .rail-arrow {
+    display: none;
+  }
+}
+
+/* What the pasted rules were reaching for. `clip` rather than `hidden`: `hidden` makes an element
+   a scroll container, and a scroll container between the header and the viewport breaks
+   `position: sticky` on it. `clip` stops the sideways scroll without that side effect. */
+main {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+/* A social link: the glyph in a tinted circle, the name beside it. */
+.footer-social {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+.footer-social-icon {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: var(--lavender);
+  color: var(--royal);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-sm);
+  font-weight: 700;
+}

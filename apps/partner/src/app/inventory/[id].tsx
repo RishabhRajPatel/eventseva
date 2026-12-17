@@ -3,11 +3,14 @@ import { StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime, type InventoryInput, type InventoryItem, type ItemCondition, type ItemQuality, type Media, type RentPer } from '@eventseva/app-shared';
+import { formatDateTime, type InventoryInput, type InventoryItem, type ItemCondition, type ItemQuality, type Media, type RentPer, type StockAction } from '@eventseva/app-shared';
 import { api } from '../../lib/api';
 import { confirm } from '../../lib/confirm';
 import { errorText } from '../../lib/errors';
-import { categoryName, checkStock, CONDITIONS, intOrNull, invalidateInventory, inventoryKeys, QUALITIES, UNITS, useInventoryItem, useItemCategories, useMovements } from '../../lib/inventory';
+import {
+  categoryName, checkStock, CONDITIONS, intOrNull, invalidateInventory, inventoryKeys, movementLabel, QUALITIES,
+  STOCK_ACTIONS, stockCeiling, UNITS, useInventoryItem, useItemCategories, useMovements,
+} from '../../lib/inventory';
 import { checkPrice, paiseToRupeesInput, rupeesInputToPaise } from '../../lib/money';
 import { toast } from '../../lib/toast';
 import { itemUploads } from '../../lib/uploadQueue';
@@ -15,6 +18,7 @@ import { c, space } from '../../lib/theme';
 import { useForm } from '../../hooks/useForm';
 import { useLang } from '../../hooks/useLang';
 import { usePhotoUpload } from '../../hooks/usePhotoUpload';
+import { ActionSheet } from '../../components/ActionSheet';
 import { Button, LinkButton } from '../../components/Button';
 import { Card, CardHeader, Row } from '../../components/Card';
 import { ChoiceChip } from '../../components/Chip';
@@ -58,7 +62,8 @@ function ItemForm({ item }: { item: InventoryItem | null }) {
   const [price, setPrice] = useState(item ? paiseToRupeesInput(item.rentPaise) : '');
   const [rentPer, setRentPer] = useState<RentPer>(item?.rentPer ?? 'booking');
   const [total, setTotal] = useState(item ? String(item.totalQty) : '');
-  const [repair, setRepair] = useState(item?.repairQty ? String(item.repairQty) : '');
+  const [damaged, setDamaged] = useState(item?.damagedQty ? String(item.damagedQty) : '');
+  const [maintenance, setMaintenance] = useState(item?.maintenanceQty ? String(item.maintenanceQty) : '');
   const [minQty, setMinQty] = useState(item && item.minQty > 1 ? String(item.minQty) : '');
   const [maxQty, setMaxQty] = useState(item?.maxQty ? String(item.maxQty) : '');
   const [minDays, setMinDays] = useState(item && item.minDays > 1 ? String(item.minDays) : '');
@@ -73,7 +78,7 @@ function ItemForm({ item }: { item: InventoryItem | null }) {
   const [active, setActive] = useState(item?.isActive ?? true);
 
   const priceCheck = checkPrice(price);
-  const stock = checkStock(intOrNull(total), intOrNull(repair), intOrNull(minQty), intOrNull(maxQty), intOrNull(minDays), intOrNull(maxDays));
+  const stock = checkStock(intOrNull(total), intOrNull(damaged), intOrNull(maintenance), intOrNull(minQty), intOrNull(maxQty), intOrNull(minDays), intOrNull(maxDays));
   const money = [deposit, damage, missing].map(optionalPaise);
   const errors = {
     name: name.trim().length < 2 ? t(name.trim() ? 'form.short' : 'inventory.nameRequired') : null,
@@ -129,7 +134,10 @@ function ItemForm({ item }: { item: InventoryItem | null }) {
       rentPaise: priceCheck.paise,
       rentPer,
       totalQty: intOrNull(total)!,
-      repairQty: intOrNull(repair) ?? 0,
+      // Only an opening count comes from this form. Once the item exists, stock moves through the
+      // Stock panel instead, which makes the vendor say what moved and why — a silently retyped
+      // number would be a change to the yard with no reason attached to it.
+      ...(item ? {} : { damagedQty: intOrNull(damaged) ?? 0, maintenanceQty: intOrNull(maintenance) ?? 0 }),
       minQty: intOrNull(minQty) ?? 1,
       maxQty: intOrNull(maxQty),
       minDays: intOrNull(minDays) ?? 1,
@@ -198,7 +206,17 @@ function ItemForm({ item }: { item: InventoryItem | null }) {
       <View {...form.at('price')}>
         <PriceInput ref={form.ref('price')} testID="item-price" label={t('inventory.price')} value={price} onChange={setPrice} onBlur={form.blur('price')} showError={form.show('price')} />
       </View>
-      <Segmented options={[{ key: 'booking', label: t('inventory.perBooking') }, { key: 'day', label: t('inventory.perDay') }]} value={rentPer} onChange={setRentPer} />
+      {/* Per booking is a flat hire; per day and per hour are both rounded up by the server, so a
+          part day is a day and a part hour is an hour. */}
+      <Segmented
+        options={[
+          { key: 'booking', label: t('inventory.perBooking') },
+          { key: 'day', label: t('inventory.perDay') },
+          { key: 'hour', label: t('inventory.perHour') },
+        ]}
+        value={rentPer}
+        onChange={setRentPer}
+      />
       <View style={styles.group} accessibilityRole="radiogroup" accessibilityLabel={t('inventory.unit')}>
         <Txt variant="bold" size="sm">{t('inventory.unit')}</Txt>
         <View style={styles.chips}>
@@ -217,11 +235,19 @@ function ItemForm({ item }: { item: InventoryItem | null }) {
           <Field ref={form.ref('total')} testID="item-total" label={t('inventory.total')} value={total} onChangeText={num(setTotal)} onBlur={form.blur('total')} keyboardType="number-pad" maxLength={6}
             error={form.show('total') ? errors.total : null} />
         </View>
-        <View style={{ flex: 1 }} {...form.at('repair')}>
-          <Field testID="item-repair" label={t('inventory.repair')} hint={t('inventory.repairHint')} value={repair} onChangeText={num(setRepair)} onBlur={form.blur('repair')} keyboardType="number-pad" maxLength={6}
-            error={form.show('repair') ? errors.repair : null} />
-        </View>
+        {/* An existing item's damaged and maintenance stock is moved from the Stock panel below,
+            where the move is recorded with a reason; only a brand-new listing types them here. */}
+        {item ? null : (
+          <View style={{ flex: 1 }} {...form.at('repair')}>
+            <Field testID="item-damaged" label={t('inventory.damaged')} hint={t('inventory.damagedHint')} value={damaged} onChangeText={num(setDamaged)}
+              onBlur={form.blur('repair')} keyboardType="number-pad" maxLength={6} error={form.show('repair') ? errors.repair : null} />
+          </View>
+        )}
       </View>
+      {item ? null : (
+        <Field testID="item-maintenance" label={t('inventory.maintenance')} hint={t('inventory.maintenanceHint')} value={maintenance} onChangeText={num(setMaintenance)}
+          onBlur={form.blur('repair')} keyboardType="number-pad" maxLength={6} />
+      )}
       <View {...form.at('qty')}>
         <View style={styles.pair}>
           <View style={{ flex: 1 }}><Field testID="item-min-qty" label={t('inventory.minQty')} value={minQty} onChangeText={num(setMinQty)} onBlur={form.blur('qty')} keyboardType="number-pad" maxLength={6} placeholder="1" /></View>
@@ -273,6 +299,7 @@ function ItemForm({ item }: { item: InventoryItem | null }) {
       {item ? <Txt size="xs" color={c.textMuted}>{t('inventory.editNote')}</Txt> : null}
 
       {item ? <ItemPhotos item={item} /> : <Notice tone="plain" icon="image">{t('inventory.photosAfterSave')}</Notice>}
+      {item ? <StockPanel item={item} /> : null}
       {item ? <History itemId={item.id} /> : null}
     </Screen>
   );
@@ -319,21 +346,134 @@ function ItemPhotos({ item }: { item: InventoryItem }) {
   );
 }
 
-/** Every change to the stock: listed, dispatched, returned, damaged, missing, repaired. */
+/**
+ * The five numbers for this item, and the only place they are moved by hand.
+ *
+ * Each action opens a small form asking how many and why; nothing is sent until both are answered,
+ * so no change to the yard arrives at the server without a reason attached to it. The server checks
+ * all of it again — these limits only save the vendor a refusal they could have seen coming.
+ */
+function StockPanel({ item }: { item: InventoryItem }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [action, setAction] = useState<StockAction | null>(null);
+  const [qty, setQty] = useState('');
+  const [note, setNote] = useState('');
+
+  const chosen = STOCK_ACTIONS.find((a) => a.action === action);
+  const ceiling = action ? stockCeiling(action, item) : null;
+  const n = intOrNull(qty);
+  const problem = action === 'adjust'
+    ? n === null ? 'qty' : null
+    : n === null || n < 1 ? 'qty' : ceiling !== null && n > ceiling ? 'ceiling' : null;
+  const noteMissing = !!chosen?.needsNote && note.trim().length < 2;
+
+  const move = useMutation({
+    mutationFn: (body: { action: StockAction; qty?: number; totalQty?: number; note?: string }) =>
+      api.post<InventoryItem>(`/v1/partner/inventory/${item.id}/stock`, body),
+    onSuccess: (saved) => {
+      invalidateInventory(qc);
+      qc.setQueryData(inventoryKeys.item(saved.id), saved);
+      toast.success(t('stock.moved'));
+      close();
+    },
+    onError: (e: unknown) => toast.error(errorText(t, e)),
+  });
+
+  function close() {
+    setAction(null);
+    setQty('');
+    setNote('');
+  }
+
+  function submit() {
+    if (!action || problem || noteMissing || move.isPending) return;
+    move.mutate({
+      action,
+      ...(action === 'adjust' ? { totalQty: n! } : { qty: n! }),
+      ...(note.trim() ? { note: note.trim() } : {}),
+    });
+  }
+
+  return (
+    <Card style={{ gap: space.md }} testID="item-stock">
+      <CardHeader title={t('stock.title')} right={<LinkButton testID="item-stock-move" label={t('stock.move')} onPress={() => setOpen(true)} />} />
+      <Row first>
+        <Txt size="md">{t('stock.available')}</Txt>
+        <Txt variant="bold" size="md" testID="item-available">{item.availableNow}</Txt>
+      </Row>
+      <Row><Txt size="md">{t('stock.booked')}</Txt><Txt size="md" testID="item-booked">{item.bookedQty}</Txt></Row>
+      <Row><Txt size="md">{t('stock.out')}</Txt><Txt size="md" testID="item-out">{item.outQty}</Txt></Row>
+      <Row><Txt size="md">{t('stock.damaged')}</Txt><Txt size="md" testID="item-damaged-qty">{item.damagedQty}</Txt></Row>
+      <Row><Txt size="md">{t('stock.maintenance')}</Txt><Txt size="md" testID="item-maintenance-qty">{item.maintenanceQty}</Txt></Row>
+      <Row>
+        <Txt variant="bold" size="md">{t('stock.total')}</Txt>
+        <Txt variant="bold" size="md" testID="item-total-qty">{item.totalQty}</Txt>
+      </Row>
+      <Txt size="xs" color={c.textMuted}>{t('stock.asOfNow')}</Txt>
+
+      <ActionSheet
+        visible={open}
+        title={t('stock.move')}
+        onClose={() => setOpen(false)}
+        actions={STOCK_ACTIONS.map((a) => ({
+          label: t(`stock.actions.${a.action}`),
+          testID: `stock-action-${a.action}`,
+          onPress: () => { setOpen(false); setAction(a.action); setQty(''); setNote(''); },
+        }))}
+      />
+
+      {action ? (
+        <View style={styles.group} testID="stock-form">
+          <Txt variant="bold" size="sm">{t(`stock.actions.${action}`)}</Txt>
+          <Field
+            testID="stock-qty"
+            label={t(action === 'adjust' ? 'stock.countedTotal' : 'stock.howMany')}
+            hint={ceiling === null ? undefined : t('stock.atMost', { n: ceiling })}
+            value={qty}
+            onChangeText={(v) => setQty(v.replace(/\D/g, ''))}
+            keyboardType="number-pad"
+            maxLength={6}
+            error={qty && problem ? t(problem === 'ceiling' ? 'stock.tooMany' : 'stock.qtyRequired') : null}
+          />
+          <Field
+            testID="stock-note"
+            label={t(chosen?.needsNote ? 'stock.reasonRequired' : 'stock.reason')}
+            value={note}
+            onChangeText={setNote}
+            maxLength={200}
+            placeholder={t('stock.reasonPlaceholder')}
+          />
+          <View style={styles.pair}>
+            <View style={{ flex: 1 }}><Button kind="outline" label={t('common.cancel')} onPress={close} /></View>
+            <View style={{ flex: 1 }}>
+              <Button testID="stock-submit" label={t('stock.apply')} onPress={submit} loading={move.isPending} disabled={!!problem || noteMissing} />
+            </View>
+          </View>
+        </View>
+      ) : null}
+    </Card>
+  );
+}
+
+/** Every change to the stock, newest first: listed, reserved, dispatched, returned, damaged, repaired. */
 function History({ itemId }: { itemId: string }) {
   const { t } = useTranslation();
   const lang = useLang();
   const moves = useMovements(itemId);
-  const [all, setAll] = useState(false);
-  const list = moves.data ?? [];
+  const list = moves.data?.pages.flatMap((p) => p.items) ?? [];
   if (!list.length) return null;
   return (
     <Card>
-      <CardHeader title={t('inventory.history')} right={list.length > 5 && !all ? <LinkButton label={t('inventory.showAll')} onPress={() => setAll(true)} /> : null} />
-      {(all ? list : list.slice(0, 5)).map((m, i) => (
-        <Row key={m.id} first={i === 0}>
-          <Txt size="sm" style={{ flex: 1 }}>{t(`inventory.moves.${m.kind}`, { n: m.qty })}</Txt>
-          <Txt size="xs" color={c.textMuted}>{formatDateTime(m.createdAt, lang)}</Txt>
+      <CardHeader
+        title={t('inventory.history')}
+        right={moves.hasNextPage ? <LinkButton testID="history-more" label={t('inventory.showAll')} onPress={() => void moves.fetchNextPage()} /> : null}
+      />
+      {list.map((m, i) => (
+        <Row key={m.id} first={i === 0} testID={`history-${m.id}`}>
+          <Txt size="sm" style={{ flex: 1 }}>{movementLabel(t, m)}</Txt>
+          <Txt size="xs" color={c.textMuted}>{formatDateTime(m.at, lang)}</Txt>
         </Row>
       ))}
     </Card>

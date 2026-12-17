@@ -1,6 +1,7 @@
+import { translations } from '@eventseva/app-shared/src/i18n';
 import i18n, { setLanguage } from './index';
-import en from './en.json';
-import hi from './hi.json';
+
+const { en, hi } = translations;
 
 // Node built-ins, typed here because the app does not ship @types/node.
 const fs: {
@@ -44,7 +45,9 @@ describe('translations', () => {
 
   test('Hindi text is written in Devanagari', () => {
     // Brand names, numbers and the "English" option may stay in Latin script.
-    const allowedLatin = new Set(['search.rating4', 'language.english', 'language.subtitle', 'language.noteOther', 'book.priceTimes', 'slots.day.hours', 'slots.night.hours', 'payment.methods.upi']);
+    const allowedLatin = new Set(['search.rating4', 'language.english', 'language.subtitle', 'language.noteOther', 'book.priceTimes', 'slots.day.hours', 'slots.night.hours', 'payment.methods.upi',
+      // Interpolations only: there is no Hindi in either of these to write.
+      'delivery.between', 'damage.qtyOf']);
     const latinOnly = Object.entries(hiKeys).filter(([k, v]) => !allowedLatin.has(k) && !/[ऀ-ॿ]/.test(v));
     expect(latinOnly).toEqual([]);
   });

@@ -8,7 +8,7 @@ import type { Booking } from '@eventseva/app-shared';
 import { useLanguage } from '../hooks/useLanguage';
 import { api } from '../lib/api';
 import { clockTime } from '../lib/time';
-import { c, space } from '../lib/theme';
+import { c, space, text } from '../lib/theme';
 import { AppText } from './AppText';
 import { Card } from './Bits';
 import { Button } from './Button';
@@ -47,5 +47,5 @@ export function HandoverCodeCard({ booking }: { booking: Booking }) {
 
 const styles = StyleSheet.create({
   card: { gap: space.sm },
-  code: { fontSize: 32, letterSpacing: 8, fontWeight: '700', color: c.primary },
+  code: { fontSize: text.hero, letterSpacing: 8, fontWeight: '700', color: c.primary },
 });

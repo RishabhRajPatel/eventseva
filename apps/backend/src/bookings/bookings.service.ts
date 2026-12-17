@@ -16,8 +16,14 @@ import type { PricingUnit } from '../vendors/vendor.queries';
 import { enginePayBy } from '../engine/engine.service';
 import { releaseAll, renewAll, Unavailable } from '../engine/reservations';
 import { CashService } from './cash.service';
+import { SettingsService } from '../admin/settings.service';
+import { CommissionService } from '../commission/commission.service';
+import { BroadcastsService } from '../broadcasts/broadcasts.service';
+import { RecurringExpensesService } from '../finance/recurring.service';
+import { VendorViewsService } from '../analytics/vendor-views.service';
 import { daysBefore, refundPercentFrom } from '../engine/rules';
 import type { BookingTypeKey, CancellationPolicy, Need } from '../engine/types';
+import { writeAudit } from '../admin/audit';
 import {
   daysUntil,
   GUEST_UNITS,
@@ -108,6 +114,9 @@ const daysLeft = (b: BookingRow) => (isEngine(b) ? daysBefore(b.starts_at) : day
 /** Started (engine) or the day is over (slot): too late to cancel. */
 const started = (b: BookingRow) => (isEngine(b) ? b.starts_at.getTime() <= Date.now() : daysUntil(b.day) < 0);
 
+/** How many bookings one sweep transaction claims at a time, so a backlog never holds locks for long. */
+const SWEEP_BATCH = 200;
+
 const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN')}`;
 /** "21 Nov" / "21 नव॰" for notifications; days are plain dates, so no time-zone shift. */
 const niceDay = (day: string, lang: 'en' | 'hi') =>
@@ -141,6 +150,8 @@ const ACTIVE: BookingStatus[] = ['requested', 'accepted', 'confirmed'];
 export class BookingsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('Bookings');
   private timer?: NodeJS.Timeout;
+  /** The sweep in flight, so shutdown can wait for it and ticks never overlap. */
+  private running?: Promise<unknown>;
 
   constructor(
     private readonly db: Db,
@@ -151,18 +162,31 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     private readonly fulfilment: FulfilmentService,
     private readonly trips: TripService,
     private readonly cash: CashService,
+    private readonly settings: SettingsService,
+    private readonly vendorViews: VendorViewsService,
+    private readonly commission: CommissionService,
+    private readonly broadcasts: BroadcastsService,
+    private readonly recurring: RecurringExpensesService,
   ) {}
 
   onModuleInit() {
     if (this.config.bookingSweepSec > 0) {
       this.timer = setInterval(() => {
-        this.sweep().catch((err) => this.logger.error(`sweep failed: ${err.stack ?? err}`));
+        // A sweep that outlives its interval must not have a second one pile up behind it.
+        if (this.running) return;
+        this.running = this.sweep()
+          .catch((err) => this.logger.error(`sweep failed: ${err.stack ?? err}`))
+          .finally(() => {
+            this.running = undefined;
+          });
       }, this.config.bookingSweepSec * 1000);
     }
   }
 
-  onModuleDestroy() {
+  /** Lets a sweep that is already running finish, so a deploy never cuts one in half. */
+  async onModuleDestroy() {
     if (this.timer) clearInterval(this.timer);
+    await this.running;
   }
 
   // ---------- customer ----------
@@ -195,9 +219,9 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
 
       // Locking the vendor row puts all bookings for one vendor in a queue, so two customers
       // can never get the same slot.
-      const vendor = await this.db.one<{ user_id: string; business_name: string }>(
+      const vendor = await this.db.one<{ user_id: string; business_name: string; category_id: number }>(
         client,
-        `SELECT user_id, business_name FROM vendors WHERE id = $1 AND status = 'approved' FOR UPDATE`,
+        `SELECT user_id, business_name, category_id FROM vendors WHERE id = $1 AND status = 'approved' FOR UPDATE`,
         [body.vendorId],
       );
       if (!vendor) throw new AppError('VENDOR_NOT_FOUND', 'This vendor is not available.', HttpStatus.NOT_FOUND);
@@ -233,7 +257,18 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           });
         }
       }
-      const money = priceBooking(item.price_paise, quantity, this.config.advancePercent, this.config.commissionPercent);
+      const s = await this.settings.inTx(client);
+      /**
+       * The rate is resolved once, here, and its id goes on the booking beside the money it
+       * produced. Nothing re-resolves afterwards, so a rate published tomorrow cannot reach this
+       * booking — see `CommissionService`.
+       */
+      const rate = await this.commission.rateFor(client, { vendorId: body.vendorId, categoryId: vendor.category_id });
+      const amountPaise = item.price_paise * quantity;
+      // The advance is worked out first, because it is the ceiling on the commission rather than
+      // the other way round: commission comes out of the advance and can never exceed it.
+      const advancePaise = Math.round((amountPaise * s.advancePercent) / 100);
+      const money = priceBooking(item.price_paise, quantity, s.advancePercent, this.commission.amountOn(rate, amountPaise, advancePaise));
       if (money.amountPaise > MAX_BOOKING_PAISE) throw new AppError('AMOUNT_TOO_HIGH', 'Please split this into smaller bookings.');
       assertExpectedTotal(body.expectedTotalPaise, money.amountPaise);
 
@@ -249,15 +284,15 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         client,
         `INSERT INTO bookings (event_id, customer_id, vendor_id, service_id, package_id, day, slot, quantity, details,
                                amount_paise, advance_paise, commission_paise, respond_by, starts_at, ends_at, occupy_from, occupy_until,
-                               cancellation_policy, pay_mode)
-         SELECT v.*, t.s, t.e, t.s, t.e, $14::jsonb, $15 FROM (VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7, $8::int, $9::jsonb,
+                               cancellation_policy, pay_mode, commission_rule_id)
+         SELECT v.*, t.s, t.e, t.s, t.e, $14::jsonb, $15, $16::uuid FROM (VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7, $8::int, $9::jsonb,
                  $10::int, $11::int, $12::int, $13::timestamptz)) v,
            LATERAL (SELECT ($6::date + CASE $7 WHEN 'day' THEN time '10:00' WHEN 'night' THEN time '18:00' ELSE time '06:00' END) AT TIME ZONE 'Asia/Kolkata' AS s,
                            ($6::date + CASE $7 WHEN 'day' THEN time '16:00' WHEN 'night' THEN time '23:00' ELSE time '23:59' END) AT TIME ZONE 'Asia/Kolkata' AS e) t
          RETURNING id`,
         [body.eventId, customerId, body.vendorId, body.serviceId ?? null, body.packageId ?? null, event.event_date, body.slot,
           quantity, { note: body.note?.trim() || null, arriveBy: body.arriveBy ?? null }, money.amountPaise, money.advancePaise, money.commissionPaise, respondBy,
-          DEFAULT_CANCELLATION, payMode],
+          DEFAULT_CANCELLATION, payMode, rate.ruleId],
       );
       await notify(client, vendor.user_id, 'booking_requested', {
         en: { title: 'New booking request', body: `${item.title} on ${niceDay(event.event_date, 'en')}. Reply within ${hoursLeft(respondBy)} hours.` },
@@ -339,14 +374,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     return this.db.tx(async (client) => {
       const c = await this.db.one(client, 'SELECT id FROM checkouts WHERE id = $1 AND customer_id = $2 FOR UPDATE', [checkoutId, customerId]);
       if (!c) throw new AppError('NOT_FOUND', 'Not found.', HttpStatus.NOT_FOUND);
-      const due = (await client.query<{ id: string; amount: number }>(
-        `SELECT id, (advance_paise - discount_paise)::int AS amount FROM bookings
-          WHERE group_id = $1 AND status = 'accepted' AND pay_mode = 'online' AND (pay_by IS NULL OR pay_by > now())
-          ORDER BY id FOR UPDATE`,
-        [checkoutId],
-      )).rows.filter((r) => r.amount > 0);
-      if (!due.length) throw new AppError('NOTHING_TO_PAY', 'Nothing in this checkout is waiting for payment.', HttpStatus.CONFLICT);
-      const total = due.reduce((sum, r) => sum + r.amount, 0);
+      // The open order before the bookings, because `paymentCaptured` takes those same two rows in
+      // that order. Taken the other way round, a customer tapping "Pay together" again while the
+      // first order is captured deadlocks: this transaction holds the bookings and waits for the
+      // order, the capture holds the order and waits for the bookings, and Postgres kills one of
+      // them — a 500 on a payment screen, with real money in flight.
       const open = await this.db.one<{ id: string; razorpay_order_id: string; shares: { booking_id: string; amount_paise: number }[] }>(
         client,
         `SELECT o.id, o.razorpay_order_id,
@@ -355,6 +387,14 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
            FROM payment_orders o WHERE o.checkout_id = $1 AND o.status = 'created' FOR UPDATE`,
         [checkoutId],
       );
+      const due = (await client.query<{ id: string; amount: number }>(
+        `SELECT id, (advance_paise - discount_paise)::int AS amount FROM bookings
+          WHERE group_id = $1 AND status = 'accepted' AND pay_mode = 'online' AND (pay_by IS NULL OR pay_by > now())
+          ORDER BY id FOR UPDATE`,
+        [checkoutId],
+      )).rows.filter((r) => r.amount > 0);
+      if (!due.length) throw new AppError('NOTHING_TO_PAY', 'Nothing in this checkout is waiting for payment.', HttpStatus.CONFLICT);
+      const total = due.reduce((sum, r) => sum + r.amount, 0);
       const same = open && JSON.stringify(open.shares) === JSON.stringify(due.map((d) => ({ booking_id: d.id, amount_paise: d.amount })));
       let orderId: string;
       if (same) {
@@ -430,12 +470,19 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
    */
   async paymentCaptured(orderId: string, paymentId: string): Promise<'confirmed' | 'refunded' | 'already_done' | 'unknown_order'> {
     return this.thenSendRefunds(this.db.tx(async (client) => {
-      const p = await this.db.one<PaymentRow>(
-        client,
-        `SELECT id, booking_id, amount_paise, status, type FROM payments WHERE razorpay_order_id = $1 FOR UPDATE`,
-        [orderId],
-      );
-      if (p) {
+      // Everything that moves money takes its locks in one order — checkout, payment order,
+      // booking, payment — so that two of these paths meeting on the same booking queue up instead
+      // of deadlocking. Here that means the booking has to be locked before its payment row, which
+      // takes two reads: one without a lock, only to learn which booking this order belongs to,
+      // and one under that booking's lock to decide what to do with it.
+      const belongsTo = await this.db.one<{ booking_id: string }>(client, 'SELECT booking_id FROM payments WHERE razorpay_order_id = $1', [orderId]);
+      if (belongsTo) {
+        await this.lockBooking(client, belongsTo.booking_id, {});
+        const p = (await this.db.one<PaymentRow>(
+          client,
+          `SELECT id, booking_id, amount_paise, status, type FROM payments WHERE razorpay_order_id = $1 FOR UPDATE`,
+          [orderId],
+        ))!;
         if (p.status === 'paid' || p.status === 'refunded') return 'already_done';
         return this.applyPayment(client, p, paymentId);
       }
@@ -445,8 +492,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       if (!g) return 'unknown_order';
       if (g.status === 'paid') return 'already_done';
       await client.query(`UPDATE payment_orders SET status = 'paid', razorpay_payment_id = $2, paid_at = now() WHERE id = $1`, [g.id, paymentId]);
+      // No FOR UPDATE: this order's row is already held, and nothing may touch its shares without
+      // taking that first, so locking them here would only put `payments` ahead of `bookings` and
+      // reintroduce the deadlock. `applyPayment` locks each booking, then writes its share.
       const shares = (await client.query<PaymentRow>(
-        `SELECT id, booking_id, amount_paise, status, type FROM payments WHERE order_group_id = $1 ORDER BY booking_id FOR UPDATE`,
+        `SELECT id, booking_id, amount_paise, status, type FROM payments WHERE order_group_id = $1 ORDER BY booking_id`,
         [g.id],
       )).rows;
       const results: string[] = [];
@@ -821,8 +871,15 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const tax = snap.tax ? Math.round((subtotal * snap.tax) / 100) : 0;
     const total = subtotal + tax;
     if (total > MAX_BOOKING_PAISE) throw new AppError('AMOUNT_TOO_HIGH', 'Please split this into smaller bookings.');
-    const advance = total === 0 ? 0 : snap.advance?.fixedPaise ? Math.min(snap.advance.fixedPaise, total) : Math.round((total * (snap.advance?.percent ?? this.config.advancePercent)) / 100);
-    const commission = Math.round((subtotal * this.config.commissionPercent) / 100);
+    const s = await this.settings.inTx(q);
+    const advance = total === 0 ? 0 : snap.advance?.fixedPaise ? Math.min(snap.advance.fixedPaise, total) : Math.round((total * (snap.advance?.percent ?? s.advancePercent)) / 100);
+    /**
+     * The booking's **own** rule, not today's. This runs when an add-on is approved or a quote is
+     * filled in — after the booking was taken and before anything is paid — and re-resolving here
+     * would let a rate published in between reach a booking that was agreed under the old one.
+     */
+    const ruled = await this.db.one<{ commission_rule_id: string | null }>(q, 'SELECT commission_rule_id FROM bookings WHERE id = $1', [b.id]);
+    const commission = this.commission.amountOn(await this.commission.rateOfRule(q, ruled?.commission_rule_id ?? null), subtotal, advance);
     await q.query(
       `UPDATE bookings SET amount_paise = $2, advance_paise = $3, commission_paise = $4, tax_paise = $5,
               snapshot = jsonb_set(snapshot, '{accepted}', $6::jsonb) WHERE id = $1`,
@@ -920,108 +977,228 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   // ---------- background job ----------
 
   /**
+   * Runs one step of the sweep on its own. A booking the database keeps refusing must not stop the
+   * payouts, the coupon releases and the reminders that come after it — before this, one bad row
+   * held up every later step on every run, for as long as it stayed bad.
+   *
+   * Nothing is swallowed: each failure is logged with the step that raised it, and `sweep` throws a
+   * summary at the end so the run is still visibly a failure.
+   */
+  private async step<T>(failures: string[], name: string, work: () => Promise<T>, fallback: T): Promise<T> {
+    try {
+      return await work();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.error(`sweep step "${name}" failed: ${err instanceof Error ? (err.stack ?? message) : message}`);
+      failures.push(`${name}: ${message}`);
+      return fallback;
+    }
+  }
+
+  /**
+   * Claims a batch of rows and runs their side effects in the same transaction, over and over
+   * until nothing is left. Rows are taken with SKIP LOCKED, so a second server (or a second sweep)
+   * steps over what this one is holding instead of waiting behind it.
+   */
+  private async drain<T>(
+    claim: (q: Queryable, limit: number) => Promise<{ rows: T[] }>,
+    handle: (q: Queryable, row: T) => Promise<void>,
+  ): Promise<number> {
+    let total = 0;
+    for (;;) {
+      const n = await this.db.tx(async (client) => {
+        const { rows } = await claim(client, SWEEP_BATCH);
+        for (const row of rows) await handle(client, row);
+        return rows.length;
+      });
+      total += n;
+      if (n < SWEEP_BATCH) return total;
+    }
+  }
+
+  /**
    * Runs every minute: expires unanswered requests and unpaid acceptances, and completes
    * bookings whose event day is over (which schedules the vendor payout).
+   *
+   * Each claim shares a transaction with its side effects — freeing held capacity, the chat line,
+   * the pushes — so a crash or a dropped connection rolls the claim back and the next run picks the
+   * row up again. Done separately, a booking could end up expired with its capacity still held and
+   * nobody told, and nothing would ever retry it: the claim no longer matches.
    */
-  async sweep(now = new Date()): Promise<{ expired: number; completed: number; reminded: number }> {
-    let expired = 0;
-    const noReply = await this.db.query<{ id: string; customer_id: string; vendor_id: string; day: string }>(
-      `UPDATE bookings SET status = 'expired', updated_at = now()
-        WHERE status = 'requested' AND respond_by < now() RETURNING id, customer_id, vendor_id, day`,
-    );
-    for (const b of noReply.rows) {
-      expired++;
-      await releaseAll(this.db, b.id);
-      await postBookingEvent(this.db, b, 'expired', null, { why: 'no_reply' });
-      await notify(this.db, b.customer_id, 'booking_expired', {
-        en: { title: 'No reply from vendor', body: `The vendor did not reply in time. Please choose another vendor for ${niceDay(b.day, 'en')}.` },
-        hi: { title: 'वेंडर ने जवाब नहीं दिया', body: `वेंडर ने समय पर जवाब नहीं दिया। ${niceDay(b.day, 'hi')} के लिए दूसरा वेंडर चुनें।` },
-      }, { bookingId: b.id }, 'customer');
-    }
+  async sweep(now = new Date()): Promise<{ expired: number; completed: number; reminded: number; overdue: number; prunedViews: number; announced: number; tasks: number; recurring: number }> {
+    // Every step runs whatever the one before it did, so a row the database keeps refusing cannot
+    // hold up the payouts and reminders behind it. What failed is collected and thrown at the end.
+    const failures: string[] = [];
 
-    const unpaid = await this.db.query<{ id: string; customer_id: string; vendor_id: string; vendor_user_id: string; day: string }>(
-      `WITH e AS (
-         UPDATE bookings SET status = 'expired', updated_at = now()
-          WHERE status = 'accepted' AND pay_by < now() RETURNING id, customer_id, vendor_id, day
-       ), freed AS (DELETE FROM availability WHERE booking_id IN (SELECT id FROM e))
-       SELECT e.id, e.customer_id, e.vendor_id, v.user_id AS vendor_user_id, e.day FROM e JOIN vendors v ON v.id = e.vendor_id`,
-    );
-    for (const b of unpaid.rows) {
-      expired++;
-      await releaseAll(this.db, b.id);
-      await postBookingEvent(this.db, b, 'expired', null, { why: 'not_paid' });
-      await notify(this.db, b.customer_id, 'booking_expired', {
-        en: { title: 'Booking expired', body: `The advance for ${niceDay(b.day, 'en')} was not paid in time.` },
-        hi: { title: 'बुकिंग की समय-सीमा ख़त्म', body: `${niceDay(b.day, 'hi')} का एडवांस समय पर नहीं दिया गया।` },
-      }, { bookingId: b.id }, 'customer');
-      await notify(this.db, b.vendor_user_id, 'booking_expired', {
-        en: { title: 'Date free again', body: `The customer did not pay for ${niceDay(b.day, 'en')}, so the date is free again.` },
-        hi: { title: 'तारीख़ फिर खाली', body: `ग्राहक ने ${niceDay(b.day, 'hi')} का भुगतान नहीं किया, इसलिए तारीख़ फिर खाली है।` },
-      }, { bookingId: b.id }, 'partner');
-    }
+    // Requests the vendor never answered.
+    let expired = await this.step(failures, 'expire-unanswered', () => this.drain<{ id: string; customer_id: string; vendor_id: string; day: string }>(
+      (client, limit) =>
+        client.query(
+          `UPDATE bookings SET status = 'expired', updated_at = now()
+            WHERE id IN (SELECT id FROM bookings WHERE status = 'requested' AND respond_by < now()
+                          ORDER BY respond_by LIMIT $1 FOR UPDATE SKIP LOCKED)
+            RETURNING id, customer_id, vendor_id, day`,
+          [limit],
+        ),
+      async (client, b) => {
+        await releaseAll(client, b.id);
+        await postBookingEvent(client, b, 'expired', null, { why: 'no_reply' });
+        await notify(client, b.customer_id, 'booking_expired', {
+          en: { title: 'No reply from vendor', body: `The vendor did not reply in time. Please choose another vendor for ${niceDay(b.day, 'en')}.` },
+          hi: { title: 'वेंडर ने जवाब नहीं दिया', body: `वेंडर ने समय पर जवाब नहीं दिया। ${niceDay(b.day, 'hi')} के लिए दूसरा वेंडर चुनें।` },
+        }, { bookingId: b.id }, 'customer');
+      },
+    ), 0);
+
+    // Accepted, but the advance never arrived: the date goes back on the vendor's calendar.
+    expired += await this.step(failures, 'expire-unpaid', () => this.drain<{ id: string; customer_id: string; vendor_id: string; vendor_user_id: string; day: string }>(
+      (client, limit) =>
+        client.query(
+          `WITH e AS (
+             UPDATE bookings SET status = 'expired', updated_at = now()
+              WHERE id IN (SELECT id FROM bookings WHERE status = 'accepted' AND pay_by < now()
+                            ORDER BY pay_by LIMIT $1 FOR UPDATE SKIP LOCKED)
+              RETURNING id, customer_id, vendor_id, day
+           ), freed AS (DELETE FROM availability WHERE booking_id IN (SELECT id FROM e))
+           SELECT e.id, e.customer_id, e.vendor_id, v.user_id AS vendor_user_id, e.day FROM e JOIN vendors v ON v.id = e.vendor_id`,
+          [limit],
+        ),
+      async (client, b) => {
+        await releaseAll(client, b.id);
+        await postBookingEvent(client, b, 'expired', null, { why: 'not_paid' });
+        await notify(client, b.customer_id, 'booking_expired', {
+          en: { title: 'Booking expired', body: `The advance for ${niceDay(b.day, 'en')} was not paid in time.` },
+          hi: { title: 'बुकिंग की समय-सीमा ख़त्म', body: `${niceDay(b.day, 'hi')} का एडवांस समय पर नहीं दिया गया।` },
+        }, { bookingId: b.id }, 'customer');
+        await notify(client, b.vendor_user_id, 'booking_expired', {
+          en: { title: 'Date free again', body: `The customer did not pay for ${niceDay(b.day, 'en')}, so the date is free again.` },
+          hi: { title: 'तारीख़ फिर खाली', body: `ग्राहक ने ${niceDay(b.day, 'hi')} का भुगतान नहीं किया, इसलिए तारीख़ फिर खाली है।` },
+        }, { bookingId: b.id }, 'partner');
+      },
+    ), 0);
 
     // Rentals: once the event is over, the vendor collects the items (return pending).
-    await this.db.query(
+    await this.step(failures, 'rentals-due-back', () => this.db.query(
       `UPDATE bookings SET fulfilment = 'return_pending', updated_at = now()
         WHERE booking_type = 'rental' AND status = 'confirmed' AND fulfilment = 'delivered' AND ends_at < now()`,
-    );
+    ), undefined);
     // Returned rentals: charges agreed (or unanswered for 48 h) come off the deposit, the rest goes back.
-    await this.fulfilment.settle();
+    await this.step(failures, 'settle-deposits', () => this.fulfilment.settle(), 0);
     // Payout = advance − commission. Newer vendors are paid 3 days after the event (time for
     // complaints), regular vendors the next day, at 10 am India time.
-    const done = await this.db.query<{ id: string; vendor_user_id: string; payout_paise: number; release_after: Date }>(
-      `WITH c AS (
-         UPDATE bookings SET status = 'completed', updated_at = now()
-          WHERE status = 'confirmed' AND (
-                  (booking_type = 'slot' AND day < (now() AT TIME ZONE 'Asia/Kolkata')::date)
-                  -- Rentals and vehicles end when the return is checked, not by the clock.
-               OR (booking_type NOT IN ('slot', 'rental', 'transport') AND ends_at < now())
-               OR (booking_type IN ('rental', 'transport') AND fulfilment = 'closed' AND deposit_settled_at IS NOT NULL))
-          RETURNING id, vendor_id, day, pay_mode, commission_paise,
-                    -- Cash bookings: the vendor already has the money; EventSeva's commission becomes a due.
-                    CASE WHEN pay_mode = 'cash' THEN 0 ELSE
-                    advance_paise + charges_paise - commission_paise - payout_deduction_paise
-                      + COALESCE((SELECT sum(p.amount_paise) FROM payments p WHERE p.booking_id = bookings.id AND p.type = 'final' AND p.status = 'paid'), 0)::int
-                    END AS payout_paise
-       ), d AS (
-         INSERT INTO commission_dues (booking_id, vendor_id, amount_paise, remaining_paise)
-         SELECT id, vendor_id, commission_paise, commission_paise FROM c WHERE pay_mode = 'cash' AND commission_paise > 0
-         ON CONFLICT (booking_id) DO NOTHING
-       ), p AS (
-         INSERT INTO payouts (booking_id, vendor_id, amount_paise, release_after)
-         SELECT c.id, c.vendor_id, c.payout_paise,
-                ((c.day + CASE WHEN (SELECT count(*) FROM bookings x WHERE x.vendor_id = c.vendor_id AND x.status = 'completed'
-                                       AND x.id NOT IN (SELECT id FROM c)) < $1 THEN 3 ELSE 1 END)
-                  + time '10:00') AT TIME ZONE 'Asia/Kolkata'
-           FROM c WHERE c.payout_paise > 0  -- fully refunded from the vendor's share: nothing to pay
-         ON CONFLICT (booking_id) DO NOTHING
-         RETURNING booking_id, release_after
-       )
-       SELECT c.id, v.user_id AS vendor_user_id, c.payout_paise, p.release_after
-         FROM c JOIN vendors v ON v.id = c.vendor_id JOIN p ON p.booking_id = c.id`,
-      [NEW_VENDOR_BOOKINGS],
-    );
-    for (const b of done.rows) {
-      const when = new Date(b.release_after).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
-      await notify(this.db, b.vendor_user_id, 'payout_scheduled', {
-        en: { title: 'Payout scheduled', body: `${rupees(b.payout_paise)} will reach your bank on ${when}.` },
-        hi: { title: 'पेमेंट तय', body: `${rupees(b.payout_paise)} ${when} को आपके बैंक में आएगा।` },
-      }, { bookingId: b.id }, 'partner');
-    }
+    //
+    // One transaction, and deliberately not batched like the two above: the 3-days-or-1-day choice
+    // counts the vendor's completed bookings *other than the ones completing right here*, so
+    // splitting a run into batches would let an earlier batch change a later batch's answer.
+    const completed = await this.step(failures, 'complete-and-pay-out', () => this.db.tx(async (client) => {
+      const done = await client.query<{ id: string; vendor_user_id: string; payout_paise: number; release_after: Date }>(
+        `WITH c AS (
+           UPDATE bookings SET status = 'completed', updated_at = now()
+            WHERE status = 'confirmed' AND (
+                    (booking_type = 'slot' AND day < (now() AT TIME ZONE 'Asia/Kolkata')::date)
+                    -- Rentals and vehicles end when the return is checked, not by the clock.
+                 OR (booking_type NOT IN ('slot', 'rental', 'transport') AND ends_at < now())
+                 OR (booking_type IN ('rental', 'transport') AND fulfilment = 'closed' AND deposit_settled_at IS NOT NULL))
+            RETURNING id, vendor_id, day, pay_mode, commission_paise,
+                      -- Cash bookings: the vendor already has the money; EventSeva's commission becomes a due.
+                      CASE WHEN pay_mode = 'cash' THEN 0 ELSE
+                      advance_paise + charges_paise - commission_paise - payout_deduction_paise
+                        + COALESCE((SELECT sum(p.amount_paise) FROM payments p WHERE p.booking_id = bookings.id AND p.type = 'final' AND p.status = 'paid'), 0)::int
+                      END AS payout_paise
+         ), d AS (
+           INSERT INTO commission_dues (booking_id, vendor_id, amount_paise, remaining_paise)
+           SELECT id, vendor_id, commission_paise, commission_paise FROM c WHERE pay_mode = 'cash' AND commission_paise > 0
+           ON CONFLICT (booking_id) DO NOTHING
+         ), p AS (
+           INSERT INTO payouts (booking_id, vendor_id, amount_paise, release_after)
+           SELECT c.id, c.vendor_id, c.payout_paise,
+                  ((c.day + CASE WHEN (SELECT count(*) FROM bookings x WHERE x.vendor_id = c.vendor_id AND x.status = 'completed'
+                                         AND x.id NOT IN (SELECT id FROM c)) < $1 THEN 3 ELSE 1 END)
+                    + time '10:00') AT TIME ZONE 'Asia/Kolkata'
+             FROM c WHERE c.payout_paise > 0  -- fully refunded from the vendor's share: nothing to pay
+           ON CONFLICT (booking_id) DO NOTHING
+           RETURNING booking_id, release_after
+         )
+         SELECT c.id, v.user_id AS vendor_user_id, c.payout_paise, p.release_after
+           FROM c JOIN vendors v ON v.id = c.vendor_id JOIN p ON p.booking_id = c.id`,
+        [NEW_VENDOR_BOOKINGS],
+      );
+      for (const b of done.rows) {
+        const when = new Date(b.release_after).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+        await notify(client, b.vendor_user_id, 'payout_scheduled', {
+          en: { title: 'Payout scheduled', body: `${rupees(b.payout_paise)} will reach your bank on ${when}.` },
+          hi: { title: 'पेमेंट तय', body: `${rupees(b.payout_paise)} ${when} को आपके बैंक में आएगा।` },
+        }, { bookingId: b.id }, 'partner');
+      }
+      return done.rows.length;
+    }), 0);
     // Commission owed on cash bookings comes off the vendor's payouts that are not sent yet.
-    await this.cash.applyDuesToPayouts();
+    await this.step(failures, 'apply-cash-dues', () => this.cash.applyDuesToPayouts(), undefined);
     // Coupons held by bookings that ended unpaid (expired above) can be used again.
-    await this.db.query(
+    await this.step(failures, 'release-coupons', () => this.db.query(
       `WITH r AS (
          UPDATE coupon_redemptions cr SET status = 'released' FROM bookings b
           WHERE cr.booking_id = b.id AND cr.status = 'applied' AND b.status NOT IN ('requested', 'accepted')
           RETURNING cr.booking_id
        )
        UPDATE bookings SET discount_paise = 0 WHERE id IN (SELECT booking_id FROM r)`,
+    ), undefined);
+    await this.step(failures, 'remind-unassigned-trips', () => this.trips.remindUnassigned(), 0);
+    const reminded = await this.step(failures, 'event-reminders', () => this.sendReminders(now), 0);
+    const overdue = await this.step(failures, 'overdue-return-reminders', () => this.remindOverdueReturns(), 0);
+    const tasks = await this.step(failures, 'checklist-reminders', () => this.remindDueTasks(now), 0);
+    // Profile views past their retention window. It lives here because this is the app's only
+    // scheduler, not because it has anything to do with bookings; on every run but the first of a
+    // day it is one index probe that finds nothing.
+    const prunedViews = await this.step(failures, 'prune-vendor-views', () => this.vendorViews.prune(now), 0);
+    // Announcements whose time has come. Here for the same reason the view pruning is: this is the
+    // app's only scheduler, not because an announcement has anything to do with a booking.
+    const announced = await this.step(failures, 'scheduled-announcements', () => this.broadcasts.dispatchDue(now), 0);
+    // A vendor's standing costs — the rent, the loan instalment — on the day of the month they said.
+    // Here for the same reason as the two above: this is the app's only scheduler. Nothing is written
+    // ahead of its day, and a month already written is refused by the database rather than by a
+    // check here, so a sweep that runs sixty times a day still writes one January rent.
+    const recurring = await this.step(failures, 'recurring-expenses', () => this.recurring.writeDue(now), 0);
+
+    // Each failure was already logged with its step; this makes the whole run count as failed.
+    if (failures.length) throw new Error(`sweep: ${failures.length} step(s) failed — ${failures.join('; ')}`);
+    return { expired, completed, reminded, overdue, prunedViews, announced, tasks, recurring };
+  }
+
+  /**
+   * Rentals and vehicles that should already be back. Both sides hear once a day until the vendor
+   * closes the booking, because until then the stock cannot be re-let and the deposit stays held.
+   */
+  async remindOverdueReturns(): Promise<number> {
+    return this.drain<{ id: string; customer_id: string; vendor_user_id: string; business_name: string; return_due_at: Date; days: number }>(
+      (client, limit) =>
+        client.query(
+          `UPDATE bookings b SET overdue_reminded_at = now()
+             FROM vendors v
+            WHERE v.id = b.vendor_id AND b.id IN (
+                    SELECT id FROM bookings
+                     WHERE booking_type IN ('rental', 'transport') AND status = 'confirmed' AND fulfilment <> 'closed'
+                       AND return_due_at < now()
+                       AND (overdue_reminded_at IS NULL OR overdue_reminded_at < now() - interval '24 hours')
+                     ORDER BY return_due_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+            RETURNING b.id, b.customer_id, v.user_id AS vendor_user_id, v.business_name, b.return_due_at,
+                      -- Whole days late, floored: 1.6 days is "1 day", not "2". Never 0.
+                      GREATEST(1, floor(EXTRACT(epoch FROM now() - b.return_due_at) / 86400)::int) AS days`,
+          [limit],
+        ),
+      async (client, b) => {
+        const late = b.days === 1 ? '1 day' : `${b.days} days`;
+        const lateHi = b.days === 1 ? '1 दिन' : `${b.days} दिन`;
+        await notify(client, b.customer_id, 'return_overdue', {
+          en: { title: 'Return is late', body: `Your booking with ${b.business_name} was due back ${late} ago. Please return it to get your deposit back.` },
+          hi: { title: 'वापसी में देरी', body: `${b.business_name} की बुकिंग ${lateHi} पहले वापस होनी थी। डिपॉज़िट वापस पाने के लिए इसे लौटा दें।` },
+        }, { bookingId: b.id }, 'customer');
+        await notify(client, b.vendor_user_id, 'return_overdue', {
+          en: { title: 'Item still out', body: `This booking was due back ${late} ago. Collect it and close the booking so the stock is free again.` },
+          hi: { title: 'सामान अभी बाहर है', body: `यह बुकिंग ${lateHi} पहले वापस होनी थी। इसे लेकर बुकिंग बंद करें, ताकि स्टॉक फिर उपलब्ध हो।` },
+        }, { bookingId: b.id }, 'partner');
+      },
     );
-    await this.trips.remindUnassigned();
-    const reminded = await this.sendReminders(now);
-    return { expired, completed: done.rows.length, reminded };
   }
 
   /** The customer changed the venue: vendors with an open booking for this event hear about it. */
@@ -1089,6 +1266,61 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Checklist tasks that have fallen due, reminded once each.
+   *
+   * `event_tasks.reminded_at` and the `event_tasks_due` index have existed since Phase A, and the
+   * column's own comment described a sweep that was never written — so the column was never
+   * written to either, and a checklist was a list you had to remember to look at. That is the
+   * failure mode worth naming: a reminder feature that reminds nobody looks exactly like one that
+   * works, from the database.
+   *
+   * Four rules:
+   *
+   *   * **Once.** `reminded_at IS NULL` is part of the claim, so a task overdue for three weeks is
+   *     not pushed every hour for three weeks. Nagging is how people turn notifications off.
+   *   * **Only while it can still be done.** Tasks for an event that has already happened are
+   *     skipped: "book the tent" the week after the wedding is noise with a bad taste.
+   *   * **Not at three in the morning.** Gated on the same evening hour the booking reminder uses
+   *     — the one time of day this product has already decided is acceptable for a push that is
+   *     not urgent, and a checklist nudge is less urgent than tomorrow's booking.
+   *   * **Claimed and sent together**, like every other step here: marking a task reminded and then
+   *     failing to send would lose the reminder for good.
+   */
+  async remindDueTasks(now = new Date()): Promise<number> {
+    const istHour = Number(new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(11, 13));
+    if (istHour < REMINDER_HOUR_IST) return 0;
+    const today = todayIst(now);
+    return this.drain<{ id: string; event_id: string; customer_id: string; title: string; due_on: string; event_title: string; overdue: boolean }>(
+      (client, limit) =>
+        client.query(
+          `UPDATE event_tasks t SET reminded_at = now(), updated_at = now()
+             FROM events e
+            WHERE e.id = t.event_id AND t.id IN (
+                    SELECT t2.id FROM event_tasks t2 JOIN events e2 ON e2.id = t2.event_id
+                     WHERE t2.done_at IS NULL AND t2.reminded_at IS NULL
+                       AND t2.due_on IS NOT NULL AND t2.due_on <= $1::date
+                       AND e2.event_date >= $1::date
+                     ORDER BY t2.due_on, t2.id LIMIT $2 FOR UPDATE OF t2 SKIP LOCKED)
+            RETURNING t.id, t.event_id, e.customer_id, t.title, t.due_on::text AS due_on, e.title AS event_title,
+                      (t.due_on < $1::date) AS overdue`,
+          [today, limit],
+        ),
+      async (client, r) => {
+        await notify(client, r.customer_id, 'task_reminder', {
+          en: {
+            title: r.overdue ? `Still to do: ${r.title}` : `Due today: ${r.title}`,
+            body: `${r.event_title} — ${r.overdue ? `this was due on ${r.due_on}.` : 'this is on today’s list.'} Open the checklist to tick it off.`,
+          },
+          hi: {
+            title: r.overdue ? `अब तक बाक़ी: ${r.title}` : `आज करना है: ${r.title}`,
+            body: `${r.event_title} — ${r.overdue ? `यह ${r.due_on} तक करना था।` : 'यह आज की सूची में है।'} चेकलिस्ट खोलकर टिक करें।`,
+          },
+        }, { eventId: r.event_id, eventTaskId: r.id }, 'customer');
+      },
+    );
+  }
+
+  /**
    * The evening before (from 5 pm India time) both sides get a reminder: what, where, how far and
    * when to arrive. Each booking is reminded once.
    */
@@ -1096,46 +1328,53 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const istHour = Number(new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(11, 13));
     if (istHour < REMINDER_HOUR_IST) return 0;
     const tomorrow = new Date(Date.parse(`${todayIst(now)}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-    const { rows } = await this.db.query<{
+    // Claimed and sent in one transaction, like the rest of the sweep: marking a booking reminded
+    // and then failing to send would lose that reminder for good.
+    return this.drain<{
       id: string; customer_id: string; vendor_user_id: string; slot: Slot; details: { arriveBy?: string | null };
       business_name: string; event_title: string; venue_address: string | null; venue_lat: string | null; venue_lng: string | null;
       lat: string | null; lng: string | null;
     }>(
-      `UPDATE bookings b SET reminder_sent_at = now()
-         FROM events e, vendors v
-        WHERE e.id = b.event_id AND v.id = b.vendor_id AND b.status = 'confirmed' AND b.reminder_sent_at IS NULL AND b.day = $1
-        RETURNING b.id, b.customer_id, v.user_id AS vendor_user_id, b.slot, b.details, v.business_name, e.title AS event_title,
-                  e.venue_address, e.venue_lat, e.venue_lng, v.lat, v.lng`,
-      [tomorrow],
+      (client, limit) =>
+        client.query(
+          `UPDATE bookings b SET reminder_sent_at = now()
+             FROM events e, vendors v
+            WHERE e.id = b.event_id AND v.id = b.vendor_id AND b.id IN (
+                    SELECT id FROM bookings
+                     WHERE status = 'confirmed' AND reminder_sent_at IS NULL AND day = $1
+                     ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)
+            RETURNING b.id, b.customer_id, v.user_id AS vendor_user_id, b.slot, b.details, v.business_name, e.title AS event_title,
+                      e.venue_address, e.venue_lat, e.venue_lng, v.lat, v.lng`,
+          [tomorrow, limit],
+        ),
+      async (client, r) => {
+        const trip = travelBetween(pointOf(r.lat, r.lng), pointOf(r.venue_lat, r.venue_lng));
+        const arrive = r.details?.arriveBy ? timeLabel(r.details.arriveBy) : null;
+        const noPin = !r.venue_lat;
+        await notify(client, r.customer_id, 'booking_reminder', {
+          en: {
+            title: `Tomorrow: ${r.business_name}`,
+            body: `${SLOT_TEXT.en[r.slot]} booking tomorrow.` + (noPin ? ' Add your venue location so the vendor can find you easily.' : ' The vendor has your venue details.'),
+          },
+          hi: {
+            title: `कल: ${r.business_name}`,
+            body: `कल ${SLOT_TEXT.hi[r.slot]} की बुकिंग है।` + (noPin ? ' वेन्यू की लोकेशन जोड़ें, ताकि वेंडर आसानी से पहुँच सकें।' : ' वेंडर के पास आपके वेन्यू की जानकारी है।'),
+          },
+        }, { bookingId: r.id }, 'customer');
+        await notify(client, r.vendor_user_id, 'booking_reminder', {
+          en: {
+            title: `Tomorrow: ${r.event_title}`,
+            body: [r.venue_address ? `At ${r.venue_address}.` : 'Ask the customer for the venue address.',
+              trip ? `About ${trip.roadKm} km, ${trip.minutes} min.` : '', arrive ? `Reach by ${arrive}.` : ''].filter(Boolean).join(' '),
+          },
+          hi: {
+            title: `कल: ${r.event_title}`,
+            body: [r.venue_address ? `पता: ${r.venue_address}।` : 'ग्राहक से वेन्यू का पता पूछ लें।',
+              trip ? `लगभग ${trip.roadKm} किमी, ${trip.minutes} मिनट।` : '', arrive ? `${arrive} तक पहुँचें।` : ''].filter(Boolean).join(' '),
+          },
+        }, { bookingId: r.id }, 'partner');
+      },
     );
-    for (const r of rows) {
-      const trip = travelBetween(pointOf(r.lat, r.lng), pointOf(r.venue_lat, r.venue_lng));
-      const arrive = r.details?.arriveBy ? timeLabel(r.details.arriveBy) : null;
-      const noPin = !r.venue_lat;
-      await notify(this.db, r.customer_id, 'booking_reminder', {
-        en: {
-          title: `Tomorrow: ${r.business_name}`,
-          body: `${SLOT_TEXT.en[r.slot]} booking tomorrow.` + (noPin ? ' Add your venue location so the vendor can find you easily.' : ' The vendor has your venue details.'),
-        },
-        hi: {
-          title: `कल: ${r.business_name}`,
-          body: `कल ${SLOT_TEXT.hi[r.slot]} की बुकिंग है।` + (noPin ? ' वेन्यू की लोकेशन जोड़ें, ताकि वेंडर आसानी से पहुँच सकें।' : ' वेंडर के पास आपके वेन्यू की जानकारी है।'),
-        },
-      }, { bookingId: r.id }, 'customer');
-      await notify(this.db, r.vendor_user_id, 'booking_reminder', {
-        en: {
-          title: `Tomorrow: ${r.event_title}`,
-          body: [r.venue_address ? `At ${r.venue_address}.` : 'Ask the customer for the venue address.',
-            trip ? `About ${trip.roadKm} km, ${trip.minutes} min.` : '', arrive ? `Reach by ${arrive}.` : ''].filter(Boolean).join(' '),
-        },
-        hi: {
-          title: `कल: ${r.event_title}`,
-          body: [r.venue_address ? `पता: ${r.venue_address}।` : 'ग्राहक से वेन्यू का पता पूछ लें।',
-            trip ? `लगभग ${trip.roadKm} किमी, ${trip.minutes} मिनट।` : '', arrive ? `${arrive} तक पहुँचें।` : ''].filter(Boolean).join(' '),
-        },
-      }, { bookingId: r.id }, 'partner');
-    }
-    return rows.length;
   }
 
   // ---------- helpers ----------
@@ -1282,10 +1521,9 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         }
       }
       await this.refund(client, bookingId, paid.razorpay_payment_id, amountPaise, 'admin');
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'booking.refund', 'booking', $2, $3, $4)`,
-        [adminId, bookingId, { refundPaise: b.refund_paise }, { refundPaise: b.refund_paise + amountPaise, amountPaise, reason, fromVendorPayout }],
-      );
+      await writeAudit(client, adminId, 'booking.refund', 'booking', bookingId,
+        { refundPaise: b.refund_paise },
+        { refundPaise: b.refund_paise + amountPaise, amountPaise, reason, fromVendorPayout });
       await notify(client, b.customer_id, 'payment_refunded', {
         en: { title: 'Refund on its way', body: `${rupees(amountPaise)} is being refunded to you: ${reason}` },
         hi: { title: 'पैसा वापस आ रहा है', body: `${rupees(amountPaise)} आपको वापस किया जा रहा है: ${reason}` },

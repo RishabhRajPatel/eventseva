@@ -6,12 +6,22 @@ const labels = (role: (typeof ADMIN_ROLES)[number]) => navFor(role).map((item) =
 
 test('nav is filtered by role', () => {
   assert.deepEqual(labels('super'), [
-    'Dashboard', 'Vendors', 'Photos', 'Car checks', 'Bookings', 'Payouts', 'Disputes', 'Refunds', 'Payment events', 'Commission dues', 'Reports', 'Complaints', 'Users', 'Coupons', 'Featured', 'Categories', 'Cities', 'Audit log', 'My security',
+    'Dashboard', 'Vendors', 'Photos', 'Car checks', 'Bookings', 'Payouts', 'Disputes', 'Damage escalations', 'Refund requests', 'Refunds', 'Payment events', 'Commission dues',
+    'Commission rates', 'Overdue returns', 'Risk', 'Revenue', 'Vendor performance', 'Reports', 'Complaints', 'Users', 'Coupons', 'Featured', 'Categories', 'Packages', 'Settings', 'Cities',
+    'Announcements', 'Inspiration', 'Audit log', 'My security',
   ]);
   // Every admin manages their own 2FA recovery codes.
   assert.deepEqual(labels('verifier'), ['Dashboard', 'Vendors', 'Photos', 'Car checks', 'My security']);
-  assert.deepEqual(labels('support'), ['Dashboard', 'Vendors', 'Bookings', 'Disputes', 'Reports', 'Complaints', 'Users', 'My security']);
-  assert.deepEqual(labels('finance'), ['Dashboard', 'Bookings', 'Payouts', 'Disputes', 'Refunds', 'Payment events', 'Commission dues', 'Reports', 'Coupons', 'Featured', 'My security']);
+  // Support and finance chase late returns; only a super admin changes the money settings or the packages.
+  // Support reads the risk queue and vendor scorecards; the revenue dashboard is finance’s own P&L.
+  assert.deepEqual(labels('support'), [
+    'Dashboard', 'Vendors', 'Bookings', 'Disputes', 'Damage escalations', 'Refund requests', 'Overdue returns', 'Risk', 'Vendor performance', 'Reports',
+    'Complaints', 'Users', 'My security',
+  ]);
+  assert.deepEqual(labels('finance'), [
+    'Dashboard', 'Bookings', 'Payouts', 'Disputes', 'Damage escalations', 'Refund requests', 'Refunds', 'Payment events', 'Commission dues',
+    'Commission rates', 'Overdue returns', 'Risk', 'Revenue', 'Vendor performance', 'Reports', 'Coupons', 'Featured', 'My security',
+  ]);
 });
 
 test('page access follows the nav, including detail pages', () => {
@@ -32,14 +42,18 @@ test('actions per role', () => {
   const actions: AdminAction[] = [
     'vendor.decide', 'media.moderate', 'review.hide', 'payout.manage', 'complaint.manage', 'user.block',
     'coupon.manage', 'featured.plans', 'featured.grant', 'booking.refund', 'charge.resolve', 'resource.verify',
+    'commission.manage', 'risk.investigate', 'risk.scan', 'broadcast.send',
   ];
   const allowed = (role: (typeof ADMIN_ROLES)[number]) => actions.filter((a) => can(role, a));
   assert.deepEqual(allowed('super'), actions);
   assert.deepEqual(allowed('verifier'), ['vendor.decide', 'media.moderate', 'resource.verify']);
   // Support can view vendors but never approve, reject or hold them.
-  assert.deepEqual(allowed('support'), ['review.hide', 'complaint.manage', 'user.block', 'charge.resolve']);
-  // Finance runs coupons and refunds, but plans and free featured days are super only.
-  assert.deepEqual(allowed('finance'), ['payout.manage', 'coupon.manage', 'booking.refund', 'charge.resolve']);
+  // They work fraud cases, but re-running the detector is a platform-wide job and announcing is super only.
+  assert.deepEqual(allowed('support'), ['review.hide', 'complaint.manage', 'user.block', 'charge.resolve', 'risk.investigate']);
+  // Finance runs coupons, refunds and the commission rates; plans and free featured days are super only.
+  assert.deepEqual(allowed('finance'), [
+    'payout.manage', 'coupon.manage', 'booking.refund', 'charge.resolve', 'commission.manage', 'risk.investigate',
+  ]);
 });
 
 test('role guard', () => {

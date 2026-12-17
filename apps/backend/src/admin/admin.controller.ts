@@ -14,6 +14,7 @@ import { totpStep } from './totp';
 import { notify } from '../notifications/notify';
 import { CloudinaryService } from '../media/cloudinary.service';
 import { BookingsService } from '../bookings/bookings.service';
+import { writeAudit } from './audit';
 
 class AdminLoginDto {
   @IsEmail() @MaxLength(120) email: string;
@@ -43,15 +44,35 @@ const DOC_NAMES: Record<string, { en: string; hi: string }> = {
 
 const PAGE_SIZE = 20;
 
-type Decision = 'approve' | 'reject' | 'hold';
+/**
+ * Phase G splits what used to be two blunt moves into the five a verifier actually makes.
+ *
+ * `suspend` and `reactivate` land on the same statuses `hold` and `approve` already did — the
+ * point of naming them is the audit row and the sentence the vendor reads, which are the two things
+ * anybody looks at afterwards. `hold` and `approve` stay exactly as they were.
+ *
+ * `request_info` is the one with no status of its own. Sending a profile back for more is not a
+ * rejection and not a suspension: it returns the vendor to `draft`, which is the state they can
+ * edit and resubmit from, and `vendors.info_requested` records that it was *asked for* rather than
+ * refused — so the Partner app can say "we need one more thing" instead of "you were turned down".
+ */
+type Decision = 'approve' | 'reject' | 'hold' | 'suspend' | 'reactivate' | 'request_info';
 
 /** Which statuses each decision can start from. */
 const ALLOWED_FROM: Record<Decision, VendorStatus[]> = {
   approve: ['pending', 'on_hold'],
   reject: ['pending'],
   hold: ['pending', 'approved'],
+  suspend: ['approved'],
+  reactivate: ['on_hold'],
+  request_info: ['pending', 'on_hold'],
 };
-const RESULT: Record<Decision, VendorStatus> = { approve: 'approved', reject: 'rejected', hold: 'on_hold' };
+const RESULT: Record<Decision, VendorStatus> = {
+  approve: 'approved', reject: 'rejected', hold: 'on_hold',
+  suspend: 'on_hold', reactivate: 'approved', request_info: 'draft',
+};
+/** The ones that take a live profile away from customers, so open bookings have to be closed. */
+const PAUSES: Decision[] = ['hold', 'suspend'];
 
 /** What the vendor sees in the Partner app, in their chosen language. */
 const NOTICE: Record<Decision, Record<Language, { title: string; body: (reason: string | null) => string }>> = {
@@ -66,6 +87,18 @@ const NOTICE: Record<Decision, Record<Language, { title: string; body: (reason: 
   hold: {
     en: { title: 'Profile paused', body: (r) => `Your profile is hidden from customers for now: ${r}` },
     hi: { title: 'प्रोफ़ाइल रोकी गई', body: (r) => `आपकी प्रोफ़ाइल अभी ग्राहकों से छिपी है: ${r}` },
+  },
+  suspend: {
+    en: { title: 'Profile suspended', body: (r) => `Your profile is hidden from customers: ${r}` },
+    hi: { title: 'प्रोफ़ाइल निलंबित', body: (r) => `आपकी प्रोफ़ाइल ग्राहकों से छिपा दी गई है: ${r}` },
+  },
+  reactivate: {
+    en: { title: 'Your profile is live again', body: () => 'Customers can find and book you on EventSeva again.' },
+    hi: { title: 'प्रोफ़ाइल फिर लाइव है', body: () => 'अब ग्राहक फिर से EventSeva पर आपको ढूँढ और बुक कर सकते हैं।' },
+  },
+  request_info: {
+    en: { title: 'One more thing needed', body: (r) => `Please send this and submit again: ${r}` },
+    hi: { title: 'एक चीज़ और चाहिए', body: (r) => `कृपया यह भेजकर दोबारा सबमिट करें: ${r}` },
   },
 };
 
@@ -86,7 +119,7 @@ export class AdminController {
   @HttpCode(HttpStatus.OK)
   async login(@Body() body: AdminLoginDto) {
     const admin = await this.db.one<{
-      id: string; email: string; role: string; password_hash: string; totp_secret: string; totp_last_step: string | null; locked: boolean;
+      id: string; email: string; role: string; password_hash: string; totp_secret: string; totp_last_step: number | null; locked: boolean;
       recovery_codes: string[];
     }>(
       this.db,
@@ -103,7 +136,7 @@ export class AdminController {
     // A code works once: a step at or before the last accepted one is refused (replayed or shoulder-surfed).
     const key = this.config.bankDetailsKey;
     const step = admin && body.totp ? totpStep(openSecret(admin.totp_secret, key), body.totp) : null;
-    const freshStep = step !== null && (admin!.totp_last_step === null || step > Number(admin!.totp_last_step));
+    const freshStep = step !== null && (admin!.totp_last_step === null || step > admin!.totp_last_step);
     const recoveryIndex = admin && body.recoveryCode && passwordOk ? findRecoveryCode(body.recoveryCode, admin.recovery_codes, key) : -1;
     if (!admin || !passwordOk || (!freshStep && recoveryIndex < 0)) {
       if (admin) {
@@ -114,6 +147,24 @@ export class AdminController {
            WHERE id = $1`,
           [admin.id, ADMIN_MAX_FAILED_LOGINS, ADMIN_LOCK_MIN],
         );
+        // Phase H, Module 6: a failed attempt on a real account is recorded, because a run of them
+        // is the first sign of somebody working through a password list.
+        //
+        // Only when the email matched an account. For an email nobody has, there is no actor to
+        // attribute the row to — and writing whatever string was submitted into a log that reads
+        // as a list of identities would be recording unvalidated input as if it were a person.
+        // What is in the body is never recorded either way: no password, no code, not even their
+        // lengths.
+        //
+        // `reason` rather than a field named after what failed: `redact()` deliberately drops any
+        // key whose name looks like a secret, and `passwordOk` — a boolean saying nothing secret
+        // at all — was caught by it. A greedy denylist is the right denylist, so the field moved
+        // instead of the rule.
+        await writeAudit(this.db, admin.id, 'admin.login_failed', 'admin', admin.id, null, {
+          reason: passwordOk ? 'second-factor' : 'credentials',
+          totpOffered: Boolean(body.totp),
+          fallbackOffered: Boolean(body.recoveryCode),
+        });
       }
       throw new AppError('ADMIN_LOGIN_FAILED', 'Email, password or 2FA code is wrong.', HttpStatus.UNAUTHORIZED);
     }
@@ -136,15 +187,20 @@ export class AdminController {
       );
       if (!used.rowCount) throw new AppError('ADMIN_LOGIN_FAILED', 'Email, password or 2FA code is wrong.', HttpStatus.UNAUTHORIZED);
       recoveryCodesLeft -= 1;
-      await this.db.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1::uuid, 'admin.recovery_code_used', 'admin', $1::text, NULL, $2)`,
-        [admin.id, { recoveryCodesLeft }],
-      );
+      // `codesLeft`, not `recoveryCodesLeft`: see the note on SECRET_KEYS in admin/audit.ts.
+      await writeAudit(this.db, admin.id, 'admin.recovery_code_used', 'admin', admin.id, null, { codesLeft: recoveryCodesLeft });
     }
     // 2FA secrets saved before encryption existed are encrypted now.
     if (!isSealed(admin.totp_secret)) {
       await this.db.query('UPDATE admin_users SET totp_secret = $2 WHERE id = $1 AND totp_secret = $3', [admin.id, sealSecret(admin.totp_secret, key), admin.totp_secret]);
     }
+    // Phase H, Module 6: the brief lists admin login among the things that must be recorded, and
+    // it was the one administrative act that left no trace at all.
+    await writeAudit(this.db, admin.id, 'admin.login', 'admin', admin.id, null, {
+      role: admin.role,
+      // Which factor got them in, as a value rather than a key named after one.
+      secondFactor: freshStep ? 'code' : 'fallback',
+    });
     return {
       accessToken: signAdminToken(this.config, admin.id),
       expiresInSec: ADMIN_TTL_SEC,
@@ -186,10 +242,7 @@ export class AdminController {
   async newRecoveryCodes(@Admin() admin: AdminContext) {
     const { codes, hashes } = newRecoveryCodes(this.config.bankDetailsKey);
     await this.db.query('UPDATE admin_users SET recovery_codes = $2 WHERE id = $1', [admin.adminId, hashes]);
-    await this.db.query(
-      `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1::uuid, 'admin.recovery_codes_reset', 'admin', $1::text, NULL, $2)`,
-      [admin.adminId, { count: codes.length }],
-    );
+    await writeAudit(this.db, admin.adminId, 'admin.recovery_codes_reset', 'admin', admin.adminId, null, { count: codes.length });
     return { codes };
   }
 
@@ -274,10 +327,8 @@ export class AdminController {
       );
       if (!d) throw new AppError('NOT_FOUND', 'Document not found.', HttpStatus.NOT_FOUND);
       await client.query('UPDATE vendor_documents SET status = $2, reject_reason = $3, reviewed_by = $4 WHERE id = $1', [id, status, reason, admin.adminId]);
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, $2, 'vendor', $3, $4, $5)`,
-        [admin.adminId, `document.${status === 'approved' ? 'approve' : 'reject'}`, d.vendor_id, { docType: d.doc_type, status: d.status }, { docType: d.doc_type, status, reason }],
-      );
+      await writeAudit(client, admin.adminId, `document.${status === 'approved' ? 'approve' : 'reject'}`, 'vendor', d.vendor_id,
+        { docType: d.doc_type, status: d.status }, { docType: d.doc_type, status, reason });
       if (status === 'rejected') {
         const owner = await this.db.one<{ user_id: string }>(client, 'SELECT user_id FROM vendors WHERE id = $1', [d.vendor_id]);
         const name = DOC_NAMES[d.doc_type] ?? { en: d.doc_type, hi: d.doc_type };
@@ -314,6 +365,37 @@ export class AdminController {
     return this.decide(admin, id, 'hold', body.reason.trim());
   }
 
+  /** Taking a live vendor off the platform. Their open bookings are closed; see `decide`. */
+  @UseGuards(AdminGuard)
+  @AdminRoles('verifier')
+  @Post('vendors/:id/suspend')
+  @HttpCode(HttpStatus.OK)
+  suspend(@Admin() admin: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: ReasonDto) {
+    return this.decide(admin, id, 'suspend', body.reason.trim());
+  }
+
+  /** Putting them back. */
+  @UseGuards(AdminGuard)
+  @AdminRoles('verifier')
+  @Post('vendors/:id/reactivate')
+  @HttpCode(HttpStatus.OK)
+  reactivate(@Admin() admin: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.decide(admin, id, 'reactivate', null);
+  }
+
+  /**
+   * "Send me the GST certificate." Not a rejection: the profile goes back to `draft` so the vendor
+   * can edit and resubmit, and what was asked for is recorded on the row rather than only in a
+   * notification they may have swiped away.
+   */
+  @UseGuards(AdminGuard)
+  @AdminRoles('verifier')
+  @Post('vendors/:id/request-info')
+  @HttpCode(HttpStatus.OK)
+  requestInfo(@Admin() admin: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: ReasonDto) {
+    return this.decide(admin, id, 'request_info', body.reason.trim());
+  }
+
   /** Status change + audit log + Partner app notification, all in one transaction. */
   private async decide(admin: AdminContext, vendorId: string, decision: Decision, reason: string | null) {
     return this.db.tx(async (client) => {
@@ -332,17 +414,16 @@ export class AdminController {
       const status = RESULT[decision];
       await client.query(
         `UPDATE vendors SET status = $2::vendor_status, reject_reason = $3,
-                approved_at = CASE WHEN $2::vendor_status = 'approved' THEN COALESCE(approved_at, now()) ELSE approved_at END
+                approved_at = CASE WHEN $2::vendor_status = 'approved' THEN COALESCE(approved_at, now()) ELSE approved_at END,
+                info_requested = CASE WHEN $4 THEN $3 ELSE NULL END,
+                info_requested_at = CASE WHEN $4 THEN now() ELSE NULL END
           WHERE id = $1`,
-        [vendorId, status, reason],
+        [vendorId, status, reason, decision === 'request_info'],
       );
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after)
-         VALUES ($1, $2, 'vendor', $3, $4, $5)`,
-        [admin.adminId, `vendor.${decision}`, vendorId, { status: v.status, reason: v.reject_reason }, { status, reason }],
-      );
+      await writeAudit(client, admin.adminId, `vendor.${decision}`, 'vendor', vendorId,
+        { status: v.status, reason: v.reject_reason }, { status, reason });
       // A paused vendor cannot answer or honour new bookings, so those customers hear now.
-      const open = status === 'on_hold' ? await this.bookings.closeOpenFor(client, vendorId) : null;
+      const open = PAUSES.includes(decision) ? await this.bookings.closeOpenFor(client, vendorId) : null;
       const text = (lang: Language) => ({ title: NOTICE[decision][lang].title, body: NOTICE[decision][lang].body(reason) });
       await notify(client, v.user_id, `vendor_${status}`, { en: text('en'), hi: text('hi') }, { vendorId }, 'partner');
       return { id: vendorId, status, rejectReason: reason, ...(open && { closedBookings: open.closed, confirmedBookings: open.confirmed }) };

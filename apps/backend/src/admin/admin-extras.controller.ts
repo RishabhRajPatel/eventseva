@@ -1,11 +1,12 @@
-import { Body, Controller, Get, Header, HttpCode, HttpStatus, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, HttpStatus, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Put, Query, Res, UseGuards } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, MaxLength, Min } from 'class-validator';
 import type { Response } from 'express';
 import { AppError } from '../common/errors';
 import { Db } from '../db/db.service';
 import { BookingsService } from '../bookings/bookings.service';
 import { Admin, AdminContext, AdminGuard, AdminRole, AdminRoles } from './admin-auth';
+import { writeAudit } from './audit';
 import { toCsv } from './csv';
 import { StepUp } from './admin-2fa';
 
@@ -22,12 +23,27 @@ class UpdateCityDto {
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
+/** Phase H, Module 3 — which categories a city is open for. An empty list means all of them. */
+class CoverageDto {
+  @IsArray() @ArrayMaxSize(200) @IsInt({ each: true }) categoryIds: number[];
+}
+
+class CityListQuery {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+}
+
 class AuditQuery {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
   @IsOptional() @IsString() @MaxLength(40) targetType?: string;
   @IsOptional() @IsString() @MaxLength(80) targetId?: string;
   @IsOptional() @IsString() @MaxLength(60) action?: string;
   @IsOptional() @IsUUID() adminId?: string;
+  /**
+   * Phase H, Module 6. Every audit row now carries the id of the HTTP request that caused it, and
+   * the same id is on `booking_state_history` and on the `X-Request-Id` header the caller got back
+   * — so one id pulls up everything a single request did, across all three.
+   */
+  @IsOptional() @IsString() @MaxLength(64) requestId?: string;
 }
 
 const EXPORTS = ['bookings', 'payouts', 'users', 'vendors', 'coupons', 'featured'] as const;
@@ -93,10 +109,7 @@ export class AdminExtrasController {
          RETURNING id, name, name_hi AS "nameHi", state, is_active AS "isActive"`,
         [b.name.trim(), b.nameHi.trim(), b.state.trim()],
       );
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'city.create', 'city', $2, NULL, $3)`,
-        [admin.adminId, String(row.id), row],
-      );
+      await writeAudit(client, admin.adminId, 'city.create', 'city', String(row.id), null, row);
       return row;
     });
   }
@@ -117,11 +130,178 @@ export class AdminExtrasController {
           WHERE id = $1 RETURNING id, name, name_hi AS "nameHi", state, is_active AS "isActive"`,
         [id, b.name?.trim() ?? null, b.nameHi?.trim() ?? null, b.state?.trim() ?? null, b.isActive ?? null],
       );
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'city.update', 'city', $2, $3, $4)`,
-        [admin.adminId, String(id), before, after],
-      );
+      const action = b.isActive === false && before.isActive ? 'city.deactivate' : b.isActive && !before.isActive ? 'city.activate' : 'city.update';
+      await writeAudit(client, admin.adminId, action, 'city', String(id), before, after);
       return after;
+    });
+  }
+
+  /**
+   * One city: what it covers, who works there, and what is still booked in it.
+   *
+   * `upcoming` is the number that matters before closing a city — a deactivated city disappears
+   * from search, but a wedding already booked in it still happens, and the team should see how
+   * many before they decide.
+   */
+  @AdminRoles('super')
+  @Get('cities/:id')
+  async city(@Param('id', ParseIntPipe) id: number) {
+    const city = await this.db.one(
+      this.db,
+      `SELECT ci.id, ci.name, ci.name_hi AS "nameHi", ci.state, ci.is_active AS "isActive"
+         FROM cities ci WHERE ci.id = $1`,
+      [id],
+    );
+    if (!city) throw new AppError('NOT_FOUND', 'City not found.', HttpStatus.NOT_FOUND);
+
+    const counts = await this.db.one(
+      this.db,
+      `SELECT
+         (SELECT count(*)::int FROM vendors WHERE city_id = $1) AS vendors,
+         (SELECT count(*)::int FROM vendors WHERE city_id = $1 AND status = 'approved') AS "liveVendors",
+         (SELECT count(*)::int FROM users WHERE city_id = $1 AND deleted_at IS NULL) AS users,
+         (SELECT count(*)::int FROM events WHERE city_id = $1) AS events,
+         (SELECT count(*)::int FROM bookings b JOIN events e ON e.id = b.event_id WHERE e.city_id = $1) AS bookings,
+         (SELECT count(*)::int FROM bookings b JOIN events e ON e.id = b.event_id
+           WHERE e.city_id = $1 AND b.status IN ('requested', 'accepted', 'confirmed') AND b.day >= current_date) AS upcoming`,
+      [id],
+    );
+
+    // Coverage: every active category, flagged with whether this city is open for it. No rows at
+    // all means the city is open for everything, which is what a new city should be.
+    const coverage = await this.db.query(
+      `SELECT c.id, c.name_en AS name, c.slug,
+              (cc.category_id IS NOT NULL) AS covered,
+              (SELECT count(*)::int FROM vendors v WHERE v.city_id = $1 AND v.category_id = c.id AND v.status = 'approved') AS vendors
+         FROM categories c
+         LEFT JOIN city_categories cc ON cc.city_id = $1 AND cc.category_id = c.id
+        WHERE c.is_active AND c.parent_id IS NULL
+        ORDER BY c.sort_order, c.id`,
+      [id],
+    );
+    const anyRestricted = coverage.rows.some((r) => r.covered);
+    return {
+      ...city,
+      counts,
+      /** False means "no list, so everything" rather than "nothing". */
+      restricted: anyRestricted,
+      coverage: coverage.rows.map((r) => ({ ...r, covered: anyRestricted ? r.covered : true })),
+    };
+  }
+
+  /**
+   * Sets which categories a city is open for. An empty list clears the restriction rather than
+   * closing the city for everything — the same rule as Phase G's coupon restrictions, and the one
+   * the apps already assume: no rows means no limit.
+   */
+  @AdminRoles('super')
+  @Put('cities/:id/categories')
+  async setCoverage(@Admin() admin: AdminContext, @Param('id', ParseIntPipe) id: number, @Body() b: CoverageDto) {
+    return this.db.tx(async (client) => {
+      const city = await this.db.one(client, 'SELECT id, name FROM cities WHERE id = $1 FOR UPDATE', [id]);
+      if (!city) throw new AppError('NOT_FOUND', 'City not found.', HttpStatus.NOT_FOUND);
+
+      const ids = [...new Set(b.categoryIds)];
+      if (ids.length) {
+        const ok = await this.db.one<{ n: number }>(
+          client,
+          'SELECT count(*)::int AS n FROM categories WHERE id = ANY($1::int[]) AND is_active AND parent_id IS NULL',
+          [ids],
+        );
+        if (ok!.n !== ids.length) {
+          throw new AppError('CATEGORY_UNKNOWN', 'One of those categories is not an active top-level category.', HttpStatus.BAD_REQUEST);
+        }
+      }
+
+      const before = await this.db.query('SELECT category_id FROM city_categories WHERE city_id = $1 ORDER BY category_id', [id]);
+      await client.query('DELETE FROM city_categories WHERE city_id = $1', [id]);
+      if (ids.length) {
+        await client.query(
+          'INSERT INTO city_categories (city_id, category_id) SELECT $1, unnest($2::int[])',
+          [id, ids],
+        );
+      }
+      await writeAudit(client, admin.adminId, 'city.coverage', 'city', String(id),
+        { categoryIds: before.rows.map((r) => r.category_id) }, { categoryIds: ids.sort((a, c) => a - c) });
+      return { id, categoryIds: ids.sort((a, c) => a - c), restricted: ids.length > 0 };
+    });
+  }
+
+  /** The vendors registered in one city. */
+  @AdminRoles('super')
+  @Get('cities/:id/vendors')
+  async cityVendors(@Param('id', ParseIntPipe) id: number, @Query() q: CityListQuery) {
+    const page = q.page ?? 1;
+    const { rows } = await this.db.query(
+      `SELECT v.id, v.business_name AS "businessName", v.status, v.rating_avg AS "ratingAvg", v.rating_count AS "ratingCount",
+              v.created_at AS "createdAt", c.name_en AS category,
+              (SELECT count(*)::int FROM bookings b WHERE b.vendor_id = v.id) AS bookings
+         FROM vendors v LEFT JOIN categories c ON c.id = v.category_id
+        WHERE v.city_id = $1
+        ORDER BY (v.status = 'approved') DESC, v.business_name, v.id
+        LIMIT 51 OFFSET $2`,
+      [id, (page - 1) * 50],
+    );
+    return { items: rows.slice(0, 50), page, hasMore: rows.length > 50 };
+  }
+
+  /** The bookings whose event is in one city, soonest first. */
+  @AdminRoles('super')
+  @Get('cities/:id/bookings')
+  async cityBookings(@Param('id', ParseIntPipe) id: number, @Query() q: CityListQuery) {
+    const page = q.page ?? 1;
+    const { rows } = await this.db.query(
+      `SELECT b.id, b.day, b.status, b.amount_paise AS "amountPaise", b.booking_type AS "bookingType",
+              v.business_name AS "vendorName", e.title AS "eventTitle"
+         FROM bookings b
+         JOIN events e ON e.id = b.event_id
+         JOIN vendors v ON v.id = b.vendor_id
+        WHERE e.city_id = $1
+        ORDER BY b.day DESC, b.created_at DESC, b.id
+        LIMIT 51 OFFSET $2`,
+      [id, (page - 1) * 50],
+    );
+    return { items: rows.slice(0, 50), page, hasMore: rows.length > 50 };
+  }
+
+  /**
+   * Removes a city that nothing points at — a typo, a market the team decided against before
+   * anybody signed up.
+   *
+   * **A city with history is never deleted.** The brief asks for deactivation and safe archival,
+   * and the reason is concrete: `events.city_id` and `vendors.city_id` are how an old booking
+   * knows where it happened, and deleting the row either breaks that or silently rewrites history.
+   * So this refuses, names exactly what is in the way, and points at deactivation instead.
+   */
+  @AdminRoles('super')
+  @Delete('cities/:id')
+  async deleteCity(@Admin() admin: AdminContext, @Param('id', ParseIntPipe) id: number) {
+    return this.db.tx(async (client) => {
+      const city = await this.db.one(client, 'SELECT id, name, is_active AS "isActive" FROM cities WHERE id = $1 FOR UPDATE', [id]);
+      if (!city) throw new AppError('NOT_FOUND', 'City not found.', HttpStatus.NOT_FOUND);
+
+      const refs = await this.db.one<Record<string, number>>(
+        client,
+        `SELECT
+           (SELECT count(*)::int FROM vendors WHERE city_id = $1) AS vendors,
+           (SELECT count(*)::int FROM users WHERE city_id = $1) AS users,
+           (SELECT count(*)::int FROM events WHERE city_id = $1) AS events,
+           (SELECT count(*)::int FROM coupon_cities WHERE city_id = $1) AS coupons`,
+        [id],
+      );
+      const blocking = Object.entries(refs!).filter(([, n]) => n > 0);
+      if (blocking.length) {
+        throw new AppError(
+          'CITY_IN_USE',
+          `This city is used by ${blocking.map(([k, n]) => `${n} ${k}`).join(', ')}. Deactivate it instead — the records that point at it must keep working.`,
+          HttpStatus.CONFLICT,
+          { references: refs },
+        );
+      }
+      await client.query('DELETE FROM city_categories WHERE city_id = $1', [id]);
+      await client.query('DELETE FROM cities WHERE id = $1', [id]);
+      await writeAudit(client, admin.adminId, 'city.delete', 'city', String(id), city, null);
+      return { id, deleted: true };
     });
   }
 
@@ -132,13 +312,15 @@ export class AdminExtrasController {
   async audit(@Query() q: AuditQuery) {
     const page = q.page ?? 1;
     const { rows } = await this.db.query(
-      `SELECT l.id::int, l.action, l.target_type AS "targetType", l.target_id AS "targetId", l.before, l.after, l.created_at AS "createdAt",
+      `SELECT l.id, l.action, l.target_type AS "targetType", l.target_id AS "targetId", l.before, l.after,
+              l.request_id AS "requestId", l.created_at AS "createdAt",
               a.id AS "adminId", a.email AS "adminEmail", a.role AS "adminRole"
          FROM admin_audit_log l JOIN admin_users a ON a.id = l.admin_id
         WHERE ($1::text IS NULL OR l.target_type = $1) AND ($2::text IS NULL OR l.target_id = $2)
           AND ($3::text IS NULL OR l.action LIKE $3 || '%') AND ($4::uuid IS NULL OR l.admin_id = $4)
+          AND ($6::text IS NULL OR l.request_id = $6)
         ORDER BY l.id DESC LIMIT 51 OFFSET $5`,
-      [q.targetType ?? null, q.targetId ?? null, q.action ?? null, q.adminId ?? null, (page - 1) * 50],
+      [q.targetType ?? null, q.targetId ?? null, q.action ?? null, q.adminId ?? null, (page - 1) * 50, q.requestId ?? null],
     );
     const admins = await this.db.query(`SELECT id, email, role FROM admin_users ORDER BY email`);
     return { items: rows.slice(0, 50), page, hasMore: rows.length > 50, admins: admins.rows };
@@ -157,10 +339,11 @@ export class AdminExtrasController {
     }
     const { columns, sql } = EXPORT_SQL[k];
     const { rows } = await this.db.query(sql, [q.from ?? null, q.to ?? null, MAX_ROWS]);
-    await this.db.query(
-      `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'export.download', 'export', $2, NULL, $3)`,
-      [admin.adminId, k, { from: q.from ?? null, to: q.to ?? null, rows: rows.length }],
-    );
+    await writeAudit(this.db, admin.adminId, 'export.download', 'export', k, null, {
+      from: q.from ?? null,
+      to: q.to ?? null,
+      rows: rows.length,
+    });
     const name = `eventseva-${k}${q.from ? `-from-${q.from}` : ''}${q.to ? `-to-${q.to}` : ''}.csv`;
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${name}"`);

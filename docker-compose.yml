@@ -1,7 +1,8 @@
-# Database, API and admin panel on one machine. See docs/DEPLOY.md.
+# Database, API, website and admin panel on one machine. See docs/DEPLOY.md.
 #   cp apps/backend/.env.example apps/backend/.env   # then fill it in
 #   POSTGRES_PASSWORD=... docker compose up -d --build
-# The API (3000) and the panel (3001) listen on this machine only; put HTTPS (Caddy, Nginx) in front of both.
+# The API (3000), the panel (3001) and the website (3002) listen on this machine only; put HTTPS
+# (Caddy, Nginx) in front of all three.
 # For a phone test on the same Wi-Fi, start with BIND=0.0.0.0 so the phone can reach them.
 services:
   db:
@@ -46,6 +47,23 @@ services:
       - api
     ports:
       - '${BIND:-127.0.0.1}:3001:3001'
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        # Same as the panel: the website's server reaches the API inside this network, so the
+        # customer's browser only ever talks to the website's own origin.
+        API_URL: http://api:3000
+        NEXT_PUBLIC_SUPPORT_EMAIL: ${SUPPORT_EMAIL:-support@eventseva.in}
+        NEXT_PUBLIC_SITE_URL: ${SITE_URL:-https://eventseva.in}
+        NEXT_PUBLIC_PANEL_URL: ${PANEL_URL:-https://admin.eventseva.in}
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - '${BIND:-127.0.0.1}:3002:3002'
 
 volumes:
   db-data:

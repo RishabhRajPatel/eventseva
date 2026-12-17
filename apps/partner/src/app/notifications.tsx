@@ -1,12 +1,12 @@
 import { memo, useCallback } from 'react';
-import { RefreshControl, StyleSheet, View } from 'react-native';
+import { RefreshControl, StyleSheet, Switch, View } from 'react-native';
 import { router } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { AppNotification } from '@eventseva/app-shared';
 import { api } from '../lib/api';
-import { keys, useNotifications, type NotificationPage } from '../lib/queries';
+import { keys, useNotificationPrefs, useNotifications, type NotificationPage, type NotificationPrefs } from '../lib/queries';
 import { notificationTarget } from '../lib/notifications';
 import { shortTime } from '../lib/time';
 import { toast } from '../lib/toast';
@@ -59,6 +59,7 @@ export default function NotificationsScreen() {
       right={notifications.data?.unreadCount ? <LinkButton testID="mark-all" label={t('notifications.markAll')} onPress={() => markRead.mutate(undefined)} /> : null}
       testID="notifications"
     >
+      <AnnouncementSwitch />
       <QueryView query={notifications} skeleton="rows" padded>
         {(page) => (
           <FlashList
@@ -73,6 +74,55 @@ export default function NotificationsScreen() {
         )}
       </QueryView>
     </Screen>
+  );
+}
+
+/**
+ * Phase H — the vendor's own half of consent.
+ *
+ * Announcements only. A new booking, a payment, a handover code: those are the service they signed
+ * up for rather than a campaign, and switching this off does not touch them. The line under the
+ * switch says so, because a toggle that quietly stopped a booking alert would be a worse failure
+ * than never having offered one.
+ */
+function AnnouncementSwitch() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const prefs = useNotificationPrefs();
+  const save = useMutation({
+    mutationFn: (on: boolean) => api.patch<{ announcements: boolean }>('/v1/me/notification-preferences', { announcements: on }),
+    // Optimistic: a switch has to move under the thumb. The only way it fails is a lost network,
+    // and the refetch afterwards puts it back where it was.
+    onMutate: (on: boolean) => {
+      const before = qc.getQueryData<NotificationPrefs>(keys.notificationPrefs);
+      if (before) qc.setQueryData<NotificationPrefs>(keys.notificationPrefs, { ...before, announcements: on });
+      return { before };
+    },
+    onError: (e, _on, ctx) => {
+      if (ctx?.before) qc.setQueryData<NotificationPrefs>(keys.notificationPrefs, ctx.before);
+      toast.error(errorText(t, e));
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.notificationPrefs }),
+  });
+
+  if (!prefs.data) return null;
+  return (
+    <Card testID="announcement-switch" style={styles.prefs}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt variant="bold" size="sm">
+          {t('notifications.announcements')}
+        </Txt>
+        <Txt size="xs" color={c.textMuted}>
+          {t('notifications.announcementsNote')}
+        </Txt>
+      </View>
+      <Switch
+        value={prefs.data.announcements}
+        onValueChange={(on) => save.mutate(on)}
+        accessibilityLabel={t('notifications.announcements')}
+        trackColor={{ true: c.royal, false: c.border }}
+      />
+    </Card>
   );
 }
 
@@ -102,6 +152,7 @@ const NotificationRow = memo(function NotificationRow({ n, lang, onOpen }: { n: 
 });
 
 const styles = StyleSheet.create({
+  prefs: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginHorizontal: space.md, marginBottom: space.sm },
   list: { paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: space.xxxl },
   gap: { height: space.md },
   row: { flexDirection: 'row', gap: space.md, alignItems: 'flex-start' },

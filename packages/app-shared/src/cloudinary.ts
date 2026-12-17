@@ -10,7 +10,19 @@ export function imageWidth(dpWidth: number, pixelRatio = 2): number {
   return STEPS.find((s) => s >= px) ?? STEPS[STEPS.length - 1];
 }
 
-const base = (cloudName: string, kind: 'image' | 'video') => `https://res.cloudinary.com/${cloudName}/${kind}/upload`;
+/**
+ * Where files come from. Normally Cloudinary, which resizes from the transformation in the path.
+ *
+ * While developing, the API stores uploads itself (MEDIA_STORAGE=local) and the apps are given its
+ * base URL in place of a cloud name — `http://192.168.1.20:3000`. There is nothing to resize with
+ * there, so the transformation segment is still in the URL but the server ignores it and serves the
+ * original. Pictures look right, just heavier; that is the trade for not needing a Cloudinary
+ * account to test with.
+ */
+const isLocalBase = (cloudName: string) => cloudName.startsWith('http://') || cloudName.startsWith('https://');
+
+const base = (cloudName: string, kind: 'image' | 'video') =>
+  isLocalBase(cloudName) ? `${cloudName.replace(/\/$/, '')}/v1/uploads/file` : `https://res.cloudinary.com/${cloudName}/${kind}/upload`;
 
 /**
  * Card image: the whole photo fits inside the card, never cropped; empty space is filled with

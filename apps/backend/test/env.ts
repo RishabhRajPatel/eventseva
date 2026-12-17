@@ -1,6 +1,22 @@
 // Shared by global-setup and every spec, so both talk to the same throwaway database.
 export const ADMIN_DB_URL = process.env.TEST_ADMIN_DATABASE_URL || 'postgres://postgres:postgres@localhost:5432/postgres';
-export const TEST_DB_NAME = 'eventseva_test';
+/**
+ * The throwaway database this run owns. Every run drops and recreates it in `global-setup`, with
+ * FORCE — so two runs sharing a name do not merely interfere, they terminate each other's
+ * connections mid-test and leave the other querying a database that no longer exists. Overridable
+ * so a second person (or a second agent) working in this checkout can take a name of their own:
+ *
+ *   TEST_DB_NAME=eventseva_test_alice pnpm --filter @eventseva/backend test
+ *
+ * The default is unchanged, so nothing has to be set for the usual case or on CI.
+ */
+export const TEST_DB_NAME = checkDbName(process.env.TEST_DB_NAME || 'eventseva_test');
+
+/** The name goes into `DROP DATABASE`/`CREATE DATABASE`, which take no parameters. Spell it plainly. */
+function checkDbName(name: string): string {
+  if (!/^[a-z][a-z0-9_]{0,62}$/.test(name)) throw new Error(`TEST_DB_NAME must be lowercase letters, digits and _ (got "${name}")`);
+  return name;
+}
 export const TEST_DB_URL = ADMIN_DB_URL.replace(/\/[^/]*$/, `/${TEST_DB_NAME}`);
 
 export function useTestEnv() {

@@ -210,7 +210,24 @@ export interface Quote {
   notes: string[];
 }
 
+/**
+ * Where a pool's size came from, for pools whose size is a count of real things that can change
+ * between pricing and holding — stock the vendor owns, people the vendor employs.
+ *
+ * `holdPool` re-reads this under the pool lock and holds against whichever is smaller. A pool with
+ * no `recount` keeps the size it was priced with: that is right for a number the vendor *chooses*
+ * (a service's `maxConcurrent`, a day's guest capacity), because lowering one of those below what
+ * is already booked is a policy question rather than a miscount, and wrong for anything counted.
+ *
+ * It is stated here rather than read off the spelling of `poolKey` because the key does not say
+ * enough: a `staff:…` pool falls back to `rules.capacity` when the vendor has listed nobody, and
+ * that number must not be re-read as a head-count.
+ */
+export type Recount =
+  | { of: 'item'; itemId: string }
+  | { of: 'resources'; vendorId: string; resourceKind: 'staff' | 'driver' };
+
 /** One thing a booking must take while it is held: an exclusive resource or a quantity from a pool. */
 export type Need =
   | { kind: 'resource'; resourceId: string; label: string }
-  | { kind: 'pool'; poolKey: string; qty: number; total: number; label: string; period?: [Date, Date] };
+  | { kind: 'pool'; poolKey: string; qty: number; total: number; label: string; period?: [Date, Date]; recount?: Recount };

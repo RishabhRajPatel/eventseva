@@ -6,6 +6,7 @@ import { formatDateTime, formatDay, formatPhone, rupees, todayIst, type Booking 
 import { api } from '../lib/api';
 import { errorText } from '../lib/errors';
 import { isCancellable, remaining } from '../lib/bookings';
+import { useBookingProfit } from '../lib/finance';
 import { slotHours, slotLabel, timeLeftLabel, unitLabel } from '../lib/labels';
 import { c, space } from '../lib/theme';
 import { useBookingActions } from '../hooks/useBookingActions';
@@ -20,6 +21,8 @@ import { RequestActions } from './RequestActions';
 import { TripCard } from './TripCard';
 import { Txt } from './Txt';
 import { openLink } from '../lib/links';
+import { DamagePanel } from './DamagePanel';
+import { DeliveryPanel } from './DeliveryPanel';
 import { RentalPanel } from './RentalPanel';
 import { ChangesPanel } from './ChangesPanel';
 import { EngineDetails } from './EngineDetails';
@@ -27,6 +30,37 @@ import { TripPanel } from './TripPanel';
 import { CashPanel } from './CashPanel';
 
 /** Everything about one booking and what the vendor can do next. Used full-screen and in the tablet side panel. */
+/**
+ * The margin on one finished job: what came in, what it cost, what is left.
+ *
+ * Only on a completed booking. Before the work has happened there are no costs tagged to it and
+ * the figure would be the price less commission — which the money card above already shows, and
+ * showing it twice under the word "profit" would be the screen telling a small lie.
+ */
+function JobMargin({ bookingId }: { bookingId: string }) {
+  const { t } = useTranslation();
+  const { data, isLoading } = useBookingProfit(bookingId);
+  if (isLoading || !data || !data.counted) return null;
+  return (
+    <Card testID="job-margin">
+      <CardHeader title={t('jobMargin.title')} />
+      <Detail label={t('jobMargin.earned')} value={rupees(data.revenue.netPaise)} />
+      <Detail label={t('jobMargin.commission')} value={`− ${rupees(data.costs.commissionPaise)}`} />
+      {data.costs.expensesPaise > 0 ? (
+        <Detail label={t('jobMargin.expenses', { count: data.costs.expenses })} value={`− ${rupees(data.costs.expensesPaise)}`} />
+      ) : null}
+      {data.costs.repairsPaise > 0 ? (
+        <Detail label={t('jobMargin.repairs')} value={`− ${rupees(data.costs.repairsPaise)}`} />
+      ) : null}
+      <Detail label={t('jobMargin.profit')} value={rupees(data.profitPaise)} />
+      {/* Said plainly, so nobody reads this as the whole business. */}
+      <Txt size="xs" color={c.textMuted}>
+        {data.costs.expensesPaise > 0 ? t('jobMargin.note') : t('jobMargin.noCosts')}
+      </Txt>
+    </Card>
+  );
+}
+
 export function BookingDetail({ booking, now }: { booking: Booking; now: number }) {
   const { t } = useTranslation();
   const lang = useLang();
@@ -87,6 +121,8 @@ export function BookingDetail({ booking, now }: { booking: Booking; now: number 
       <TripCard booking={booking} />
 
       {booking.bookingType === 'rental' ? <RentalPanel booking={booking} /> : null}
+      {booking.bookingType === 'rental' ? <DeliveryPanel booking={booking} /> : null}
+      {booking.bookingType === 'rental' ? <DamagePanel booking={booking} /> : null}
       {booking.bookingType === 'transport' ? <TripPanel booking={booking} /> : null}
       <EngineDetails booking={booking} />
       <ChangesPanel booking={booking} />
@@ -104,6 +140,9 @@ export function BookingDetail({ booking, now }: { booking: Booking; now: number 
           </Txt>
         ) : null}
       </Card>
+
+      {/* What the job actually made, once it has happened and there are costs to count. */}
+      {booking.status === 'completed' ? <JobMargin bookingId={booking.id} /> : null}
 
       {['confirmed', 'completed'].includes(booking.status) && booking.bookingType !== 'slot' ? (
         <View style={styles.invoices}>

@@ -15,11 +15,21 @@ export const keys = {
   allBookings: ['bookings'] as const,
   booking: (id: string) => ['booking', id] as const,
   shortlist: ['shortlist'] as const,
+  budget: (eventId: string) => ['events', eventId, 'budget'] as const,
+  expenses: (eventId: string) => ['events', eventId, 'expenses'] as const,
+  checklist: (eventId: string) => ['events', eventId, 'checklist'] as const,
+  compare: (ids: string[], day?: string, slot?: string) => ['compare', ids.join(','), day ?? '', slot ?? ''] as const,
+  inspirationCategories: ['inspiration', 'categories'] as const,
+  inspiration: (category?: string, q?: string) => ['inspiration', category ?? 'all', q ?? ''] as const,
+  inspirationItem: (id: string) => ['inspiration', 'item', id] as const,
+  savedInspiration: ['inspiration', 'saved'] as const,
   conversations: ['conversations'] as const,
   messages: (id: string) => ['messages', id] as const,
   notifications: ['notifications'] as const,
+  notificationPrefs: ['notification-prefs'] as const,
   complaints: ['complaints'] as const,
   offers: ['offers'] as const,
+  packages: ['packages'] as const,
 };
 
 export function makeQueryClient() {

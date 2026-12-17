@@ -18,6 +18,7 @@ import type {
   OwnVendor,
   PartnerDashboard,
   Review,
+  VendorAnalytics,
 } from '@eventseva/app-shared';
 import { api } from './api';
 import { isVendorMissing } from './errors';
@@ -35,10 +36,12 @@ export const keys = {
   booking: (id: string) => ['booking', id] as const,
   calendar: (month: string) => ['calendar', month] as const,
   earnings: (month: string) => ['earnings', month] as const,
+  analytics: (from: string, to: string) => ['analytics', from, to] as const,
   conversations: ['conversations'] as const,
   messages: (id: string) => ['messages', id] as const,
   reviews: ['reviews'] as const,
   notifications: ['notifications'] as const,
+  notificationPrefs: ['notification-prefs'] as const,
   complaints: ['complaints'] as const,
   media: ['media'] as const,
   documents: ['documents'] as const,
@@ -109,6 +112,15 @@ export function useEarnings(month: string) {
   return useQuery({ queryKey: keys.earnings(month), queryFn: () => api.get<Earnings>('/v1/partner/earnings', { month }), staleTime: STALE.profile });
 }
 
+/** Views, enquiries, bookings and what they came to, over a date range. */
+export function useAnalytics(from: string, to: string) {
+  return useQuery({
+    queryKey: keys.analytics(from, to),
+    queryFn: () => api.get<VendorAnalytics>('/v1/partner/analytics', { from, to }),
+    staleTime: STALE.profile,
+  });
+}
+
 export function useConversations(poll = false) {
   return useQuery({
     queryKey: keys.conversations,
@@ -151,6 +163,25 @@ export function useNotifications() {
     queryKey: keys.notifications,
     queryFn: () => api.get<NotificationPage>('/v1/notifications'),
     refetchInterval: 60_000,
+  });
+}
+
+export interface NotificationPrefs {
+  announcements: boolean;
+  /** The kinds that keep arriving either way, named so the screen does not have to guess. */
+  alwaysOn: string[];
+}
+
+/**
+ * Phase H. Whether this vendor wants EventSeva's announcements.
+ *
+ * Announcements only — a booking, a payment or a handover message is the service they signed up
+ * for rather than a campaign, and switching this off does not touch them.
+ */
+export function useNotificationPrefs() {
+  return useQuery({
+    queryKey: keys.notificationPrefs,
+    queryFn: () => api.get<NotificationPrefs>('/v1/me/notification-preferences'),
   });
 }
 

@@ -9,7 +9,7 @@ import { HttpStatus } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { AppError } from '../common/errors';
 import { EVENT_TYPES } from '../bookings/booking.rules';
-import { checkFields, checkPricing, checkRules, istDay, VENDOR_RULE_KEYS } from './rules';
+import { checkFields, checkPricing, checkRules, istDay, POOL_RULE_KEYS, VENDOR_RULE_KEYS } from './rules';
 import type { FieldDef, Pricing, QuoteLine, RatePlan, RuleSet } from './types';
 
 const bad = (message: string, field: string) => new AppError('VALIDATION', message, HttpStatus.BAD_REQUEST, { field });
@@ -60,6 +60,9 @@ export function checkPlans(list: unknown, allowedModels: readonly string[] | und
     if (p.rules !== undefined) {
       const extra = Object.keys(p.rules ?? {}).find((k) => !VENDOR_RULE_KEYS.includes(k as keyof RuleSet));
       if (extra) throw bad(`${at}.rules.${extra} is set by EventSeva, not by the vendor.`, `${at}.rules.${extra}`);
+      // Pool sizes belong to the service: every plan draws on the same teams and the same day.
+      const pooled = Object.keys(p.rules ?? {}).find((k) => (POOL_RULE_KEYS as readonly string[]).includes(k));
+      if (pooled) throw bad(`${at}.rules.${pooled}: set this on the service, not on a plan — all your plans share the same ${pooled === 'capacity' ? 'capacity' : 'teams'}.`, `${at}.rules.${pooled}`);
       rules = checkRules(p.rules, `${at}.rules`);
     }
     return { id: p.id, name: p.name, ...(p.description ? { description: p.description } : {}), pricing, ...(rules ? { rules } : {}) };

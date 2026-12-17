@@ -15,6 +15,7 @@ import {
   type Me,
   type Message,
   type Offer,
+  type CuratedPackage,
   type Paged,
   type PaymentOrder,
   type Quote,
@@ -35,11 +36,14 @@ import {
   type TripView,
   type UploadSignature,
   type RentalCatalogue,
+  type CustomerDelivery,
+  type DamageReport,
   type RentalView,
   type Review,
   type Slot,
   type VendorCard,
   type VendorDetail,
+  type SignedPhoto,
 } from '@eventseva/app-shared';
 import i18n from '../i18n';
 import { API_URL, CITY } from './config';
@@ -120,6 +124,12 @@ export interface NotificationsPage {
   unreadCount: number;
 }
 
+export interface NotificationPrefs {
+  announcements: boolean;
+  /** The kinds that keep arriving either way, named so the screen does not have to guess. */
+  alwaysOn: string[];
+}
+
 export type SavedVendor = Omit<VendorCard, 'isFeatured' | 'startingPricePaise'> & { savedAt: string };
 
 export const api = {
@@ -171,6 +181,13 @@ export const api = {
   requestRental: (body: RentalRequest, idempotencyKey: string) =>
     client.post<{ id: string }>('/v1/engine-bookings', body, { headers: { 'Idempotency-Key': idempotencyKey } }),
   rental: (bookingId: string) => client.get<RentalView>(`/v1/bookings/${bookingId}/rental`),
+  /** When it is coming, who is bringing it, and how to reach them. Never the code. */
+  deliveries: (bookingId: string) => client.get<{ items: CustomerDelivery[] }>(`/v1/bookings/${bookingId}/deliveries`),
+  /** Phase E: damage and missing-item reports raised against this booking. */
+  damageReports: (bookingId: string) => client.get<{ items: DamageReport[] }>(`/v1/bookings/${bookingId}/damage-reports`),
+  /** Accept, dispute, comment on or add evidence to one. `path` is the action. */
+  answerDamageReport: (bookingId: string, reportId: string, path: string, body: object) =>
+    client.post<DamageReport>(`/v1/bookings/${bookingId}/damage-reports/${reportId}/${path}`, body),
   answerCharge: (bookingId: string, chargeId: string, decision: 'accept' | 'dispute', note?: string) =>
     client.post<RentalView>(`/v1/bookings/${bookingId}/charges/${chargeId}`, { decision, note }),
   // ---- services booked by time / quantity (DJ, catering, cars, staff …) ----
@@ -219,6 +236,9 @@ export const api = {
   // ---- coupons & offers ----
   /** Public coupons (no login), in the app language. */
   offers: () => client.get<{ items: Offer[] }>('/v1/offers', undefined, { auth: false }),
+  /** EventSeva's own packages, for the event's occasion. No login: this is catalogue. */
+  packages: (eventType?: EventType) =>
+    client.get<{ items: CuratedPackage[] }>('/v1/packages', { eventType }, { auth: false }),
   /** Only before paying; the server checks the code and returns the booking with the new pay-now amount. */
   applyCoupon: (id: string, code: string) => client.post<Booking>(`/v1/bookings/${id}/coupon`, { code }),
   removeCoupon: (id: string) => client.delete<Booking>(`/v1/bookings/${id}/coupon`),
@@ -227,6 +247,37 @@ export const api = {
   shortlist: () => client.get<{ items: SavedVendor[] }>('/v1/shortlist'),
   save: (vendorId: string) => client.put<void>(`/v1/shortlist/${vendorId}`),
   unsave: (vendorId: string) => client.delete<void>(`/v1/shortlist/${vendorId}`),
+
+  // ---- event budget & checklist (Phase A) ----
+  budget: (eventId: string) => client.get<BudgetSummary>(`/v1/events/${eventId}/budget`),
+  addBudgetCategory: (eventId: string, body: { name: string; limitPaise?: number }) =>
+    client.post<BudgetCategory>(`/v1/events/${eventId}/budget/categories`, body),
+  updateBudgetCategory: (categoryId: string, body: { name?: string; limitPaise?: number }) =>
+    client.patch<BudgetCategory>(`/v1/budget/categories/${categoryId}`, body),
+  deleteBudgetCategory: (categoryId: string) => client.delete<void>(`/v1/budget/categories/${categoryId}`),
+  expenses: (eventId: string, page = 1) => client.get<Paged<Expense>>(`/v1/events/${eventId}/expenses`, { page }),
+  addExpense: (eventId: string, body: ExpenseInput & { title: string }) => client.post<Expense>(`/v1/events/${eventId}/expenses`, body),
+  updateExpense: (expenseId: string, body: ExpenseInput) => client.patch<Expense>(`/v1/expenses/${expenseId}`, body),
+  deleteExpense: (expenseId: string) => client.delete<void>(`/v1/expenses/${expenseId}`),
+  checklist: (eventId: string) => client.get<Checklist>(`/v1/events/${eventId}/checklist`),
+  seedChecklist: (eventId: string) => client.post<{ added: number }>(`/v1/events/${eventId}/checklist/starter`),
+  addTask: (eventId: string, body: { title: string; dueOn?: string; priority?: 'low' | 'normal' | 'high'; note?: string }) =>
+    client.post<ChecklistTask>(`/v1/events/${eventId}/tasks`, body),
+  updateTask: (taskId: string, body: { title?: string; dueOn?: string; priority?: 'low' | 'normal' | 'high'; note?: string; done?: boolean }) =>
+    client.patch<ChecklistTask>(`/v1/tasks/${taskId}`, body),
+  deleteTask: (taskId: string) => client.delete<void>(`/v1/tasks/${taskId}`),
+
+  // ---- comparison & inspiration (Phase B) ----
+  /** Public: the comparison needs no login, and it never reserves anything. */
+  compareVendors: (q: { ids: string[]; day?: string; slot?: Slot; lat?: number; lng?: number }) =>
+    client.get<CompareResult>('/v1/compare/vendors', { ...q, ids: q.ids.join(',') }, { auth: false }),
+  inspirationCategories: () => client.get<{ items: InspirationCategory[] }>('/v1/inspiration/categories', undefined, { auth: false }),
+  inspiration: (q: { category?: string; q?: string; page?: number } = {}) =>
+    client.get<Paged<InspirationItem>>('/v1/inspiration', q, { auth: false }),
+  inspirationItem: (id: string) => client.get<InspirationItem>(`/v1/inspiration/${id}`, undefined, { auth: false }),
+  savedInspiration: (page = 1) => client.get<Paged<SavedInspiration>>('/v1/me/inspiration', { page }),
+  saveInspiration: (id: string, note?: string) => client.put<{ saved: true }>(`/v1/me/inspiration/${id}`, note ? { note } : {}),
+  unsaveInspiration: (id: string) => client.delete<void>(`/v1/me/inspiration/${id}`),
 
   // ---- chat ----
   startChat: (vendorId: string) => client.post<{ id: string }>('/v1/conversations', { vendorId }),
@@ -239,6 +290,155 @@ export const api = {
   createComplaint: (c: { bookingId?: string; subject: string; details: string }) => client.post<Complaint>('/v1/complaints', c),
   notifications: () => client.get<NotificationsPage>('/v1/notifications'),
   markNotificationsRead: (ids?: number[]) => client.post<void>('/v1/notifications/read', ids ? { ids } : {}),
+
+  /**
+   * Phase H. Announcements only.
+   *
+   * Booking, payment and handover messages are the service somebody signed up for rather than a
+   * campaign, and switching this off does not touch them. `alwaysOn` names them so the screen can
+   * say which ones keep arriving instead of leaving it to be guessed.
+   */
+  notificationPrefs: () => client.get<NotificationPrefs>('/v1/me/notification-preferences'),
+  setNotificationPrefs: (announcements: boolean) =>
+    client.patch<{ announcements: boolean }>('/v1/me/notification-preferences', { announcements }),
 };
+
+// ---- planning: budget and checklist (Phase A) ----
+
+/** Every total here is the server's. The screens render these; they never add the list up again. */
+export interface BudgetSummary {
+  eventId: string;
+  /** What the customer set on the event. null means no total has been decided yet. */
+  budgetPaise: number | null;
+  estimatedPaise: number;
+  actualPaise: number;
+  paidPaise: number;
+  /** Committed but not handed over — the number people want in the last week. */
+  pendingPaise: number;
+  /** null when no budget was set: "no budget" and "nothing left" are different answers. */
+  remainingPaise: number | null;
+  overBudget: boolean;
+  lines: number;
+  categories: BudgetCategory[];
+}
+
+export interface BudgetCategory {
+  id: string;
+  name: string;
+  limitPaise: number | null;
+  estimatedPaise: number;
+  actualPaise: number;
+  paidPaise: number;
+  lines: number;
+  sortOrder: number;
+  overBudget: boolean;
+}
+
+export interface Expense {
+  id: string;
+  title: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  estimatedPaise: number;
+  actualPaise: number;
+  paidPaise: number;
+  spentOn: string | null;
+  vendorId: string | null;
+  bookingId: string | null;
+  /** A booking's shadow: shown, but its money is not editable here. */
+  fromBooking: boolean;
+  note: string | null;
+  /** Cloudinary public id of the receipt photo, or null when none is attached. */
+  receiptPhotoId: string | null;
+}
+
+export interface ExpenseInput {
+  title?: string;
+  categoryId?: string;
+  estimatedPaise?: number;
+  actualPaise?: number;
+  paidPaise?: number;
+  spentOn?: string;
+  note?: string;
+  /** A photo replaces whatever is there; `null` takes it off; leaving it out changes nothing. */
+  receipt?: SignedPhoto | null;
+}
+
+export interface ChecklistTask {
+  id: string;
+  title: string;
+  category: string | null;
+  dueOn: string | null;
+  priority: 'low' | 'normal' | 'high';
+  note: string | null;
+  sortOrder: number;
+  done: boolean;
+  doneAt?: string | null;
+  overdue?: boolean;
+}
+
+export interface Checklist {
+  items: ChecklistTask[];
+  total: number;
+  done: number;
+  pending: number;
+  overdue: number;
+  canSeedStarter: boolean;
+}
+
+// ---- discovery: comparison and inspiration (Phase B) ----
+
+export interface CompareRow {
+  id: string;
+  businessName: string;
+  area: string | null;
+  cityName: string;
+  categorySlug: string;
+  categoryName: string;
+  ratingAvg: string | number | null;
+  ratingCount: number;
+  verified: boolean;
+  featured: boolean;
+  fromPaise: number | null;
+  serviceCount: number;
+  rentalItemCount: number;
+  photoCount: number;
+  distanceKm: number | null;
+  /** null means the question was not asked — never render it as "free". */
+  available: boolean | null;
+}
+
+export interface CompareResult {
+  day: string | null;
+  slot: Slot | null;
+  checkedAt: string;
+  /** Always false: a comparison looks at the diary, it never holds a slot. */
+  reserved: boolean;
+  items: CompareRow[];
+  /** Ids that matched no visible vendor, named rather than silently dropped. */
+  missing: string[];
+}
+
+export interface InspirationCategory {
+  id: string;
+  key: string;
+  name: string;
+  itemCount: number;
+}
+
+export interface InspirationItem {
+  id: string;
+  title: string;
+  description?: string | null;
+  publicId: string;
+  width: number;
+  height: number;
+  blurhash: string | null;
+  tags: string[];
+  categoryKey: string;
+  createdAt?: string;
+}
+
+export type SavedInspiration = InspirationItem & { note: string | null; savedAt: string };
 
 export type Api = typeof api;

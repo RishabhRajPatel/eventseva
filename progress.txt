@@ -1,0 +1,393 @@
+EventSeva — Feature Expansion Roadmap
+=====================================
+Eight phases, each finished and independently verified before the next one starts.
+Payment Phase 3 and the booking/handover work are not to be disturbed; these features
+are added on top of the existing architecture.
+
+Every phase must carry all five:
+  1. Production-quality implementation
+  2. Optimised database, APIs and frontend
+  3. Secure coding and proper authorization
+  4. Automated tests + actual API verification
+  5. Regression testing of existing features
+
+
+STATUS
+------
+
+[DONE]    Phase A — Customer Event Planning (Budget Planner + Event Checklist)
+          2026-11-20 · backend 16/16 · frontend 10 screen tests · customer suite 174 pass
+          Report: PHASE_A_FRONTEND_REPORT.md
+
+[DONE]    Phase B — Vendor Discovery (Vendor Comparison + Wedding Inspiration)
+          2026-11-20 · backend 17/17 · frontend 18 screen tests · customer suite 174 pass
+          Report: PHASE_B_FRONTEND_REPORT.md
+
+[DONE]    Phase C — Advanced Inventory (total, available, booked, out, damaged, maintenance)
+          2026-11-21 · backend 28/28 · live API 41/41 · Partner 15 new tests
+          Regression: backend 481, Partner 166, Customer 174 — all pass
+          Report: PHASE_C_REPORT.md
+
+          RE-VERIFIED 2026-11-22 from a cold start, all eight STEPs checked against the brief.
+          28/28 backend · 41/41 live API · Partner 166 · Customer 174 · all three tsc exit 0.
+          Two defects the first pass had called clean, both now fixed (see report §9):
+            - Partner `tsc --noEmit` exited 2, on Phase C's own stock.test.tsx fixture. The
+              jest transform strips types without checking them, so a green suite was never
+              evidence the app typechecked.
+            - verify-phase-c.sh, cited for the live run, was not in the repo at all. Now at
+              apps/backend/scripts/verify-phase-c.sh; the 41/41 is from that committed copy.
+          AWAITING APPROVAL BEFORE PHASE D
+
+[DONE]    Phase D — Delivery & Pickup (scheduling, driver assignment, OTP verification)
+          2026-11-22 · Phase C approved first · backend 44/44 · live API 44/44 over HTTP with a
+          real driver login · Partner 26 new tests · Customer 7 new tests
+          Regression: backend 523, Partner 192, Customer 181 — all pass; three tsc exit 0
+          Report: PHASE_D_REPORT.md
+          AWAITING APPROVAL BEFORE PHASE E
+
+          Four real defects found and fixed along the way (report §4):
+            - The gate's rate limit keyed on IP while its own comment claimed "per driver". A
+              fleet behind one carrier NAT shared one budget; a driver at a customer's gate
+              would be refused because of someone else's delivery. Now keyed on the caller.
+              This was also the cause of the 2 failing tests noted under Phase C.
+            - A driver could reach `dispatch` but nothing in their view carried the line ids, so
+              the route only worked for a caller who already knew them. The stop now carries a
+              manifest — four fields, no money.
+            - A driver logging in was routed to vendor onboarding, a form they cannot complete.
+            - The pickup count's three boxes quietly undid each other (stale closure).
+
+[DONE]    Phase E — Damage & Loss Management (photos, missing items, reports, repair cost)
+          2026-11-23 · Phase D approved first · backend 27/27 · live API 43/43 over HTTP
+          Partner 19 new tests · Customer 8 new tests
+          Regression: backend 550, Partner 211, Customer 189 — all pass; four tsc exit 0
+          Report: PHASE_E_REPORT.md
+          AWAITING APPROVAL BEFORE PHASE F
+
+          The decisions worth remembering (report sections in brackets):
+            - Nothing in the codebase assigns liability to a customer by itself. A report starts
+              `undetermined` and only a person moves it, with a reason (STEP 5, §1.1).
+            - A line counted with 3 broken chairs can carry one report for 3 or three for 1 —
+              never four, however they are split or how often the button is pressed (§4).
+            - Money stays `booking_charges`: a charge is asked for, never automatic, capped at the
+              rate agreed in the booking, and one per report. Nobody is debited (STEP 8).
+            - Evidence and history are append-only, enforced by a database trigger that RAISES.
+              Tested by issuing the UPDATE and DELETE directly and watching them fail (§2.1).
+            - `StockService.move` was split into `move` + `moveIn` so a finished repair and the
+              stock it puts back share one transaction, rather than the arithmetic being written
+              out a second time (STEP 6).
+
+[DONE]    Phase F — Vendor Financial Dashboard (income, revenue, pending, refunds, expenses, profit)
+          2026-11-25 · backend 50/50 · live API 91/91 over HTTP · Partner 41 new tests
+          Regression: backend 602, Partner 252, Customer 189, Admin 82 — all pass; four tsc exit 0
+          Report: PHASE_F_REPORT.md
+          AWAITING APPROVAL BEFORE PHASE G
+
+          The decisions worth remembering (report sections in brackets):
+            - Two bases, never mixed inside one number: *booked* on the event day (as the earnings
+              page), *collected* on the day the money actually arrived. Both on the screen, because
+              the gap between them is what a vendor is really asking about (§3.1).
+            - A payment that is `created` or `failed` is in no revenue figure anywhere. GST, a
+              security deposit and a coupon discount are each money that is not the vendor's and
+              each is reported on its own, outside revenue and profit (§3.2).
+            - Commission, promotion and Phase E repair costs are **derived at read time**, never
+              copied into the expense book: a copy needs a sync job, and a stale sync job makes the
+              profit quietly wrong with nothing looking broken (§1.2).
+            - The expense book stays correctable; `vendor_expense_events` is append-only and
+              outlives the row, so a month's profit cannot be rewritten with nothing to show for it.
+              Trigger-enforced, tested by issuing the UPDATE and DELETE directly (§2).
+            - A slot booking's balance is handed over on the day and recorded nowhere, so it is
+              shown as "collect on the day" while live and dropped once the sweep completes it,
+              rather than becoming a receivable that only ever grows (§3.3).
+            - Every aggregate is `::bigint`: `::int` tops out at ₹2.14 crore, which a year of a busy
+              tent house passes, and the failure mode is a 500 rather than a wrong number (§4).
+            - The reconciliation endpoint is read-only by design — six checks, each phrased so zero
+              is the right answer, and nothing it finds is settled for you (§4, STEP 6).
+
+[DONE]    Phase G — Admin Business Operations (KYC, commission, disputes, refunds, coupons)
+          2026-11-26 · backend 59/59 · live API 74/74 over HTTP · Admin panel 82/82
+          Regression after the last change: backend 50 suites / 661 tests, Partner 252,
+          Customer 189, Admin 82 — all green, all four tsc --noEmit exit 0.
+          Report: PHASE_G_REPORT.md
+          AWAITING APPROVAL BEFORE PHASE H
+
+          The decisions worth remembering (report sections in brackets):
+            - Commission is now scoped (platform / category / vendor), can be a percent or a flat
+              amount, and has a period. The most specific rule wins (MODULE 2).
+            - A rate is PUBLISHED, never edited — its numbers are the reason money moved. Two rates
+              for one target may not overlap: an EXCLUDE constraint refuses it, so "which rate
+              applied on 3 March" is a lookup and not a judgement (MODULE 2).
+            - The rate is resolved ONCE, at booking creation, and its id is stored on the booking.
+              The re-pricing path re-uses that stored rule, so a rate published today cannot reach
+              a booking taken yesterday (MODULE 2).
+            - "Request information" is not a rejection: the profile goes back to draft and what was
+              asked for is on the row, so the app says "we need one more thing" (MODULE 1).
+            - A dispute POINTS AT the charge or damage report it is about rather than copying the
+              money. Deciding records an outcome; money moves through the existing paths (MODULE 3).
+            - Dispute history and evidence are append-only, enforced by a trigger that RAISES, and
+              a resolved case with no decision is refused by a CHECK (MODULE 3).
+            - Approving a refund request calls the SAME adminRefund the manual button calls. One
+              live request per booking, by partial unique index; idempotency by the caller's key
+              (MODULE 4).
+            - Only the team may take a refund off a vendor's payout — a customer could otherwise
+              ask for it to come out of somebody else's (MODULE 4).
+            - Coupon city and vendor restrictions are join tables, and NO ROWS MEANS NO RESTRICTION:
+              an empty list restricts nothing rather than everything (MODULE 5).
+            - The case files are at /v1/admin/DISPUTE-CASES, not /v1/admin/disputes. The latter
+              already existed and means the charges and inspections a customer marked disputed —
+              the money an argument is about. Mounting the new one there shadowed it silently and
+              only the full regression noticed (MODULE 3).
+            - GET /v1/admin/lookup returns ids and names only, so finance can pick a category, city
+              or vendor without being handed the directories those roles own (MODULE 6).
+[DONE]    Phase H — Admin Intelligence & Control (fraud, revenue, cities, categories, broadcasts,
+                    audit logs, vendor performance)
+          2026-11-30 · backend 61/61 + 7 concurrency/volume · live API 111/111 over HTTP
+          Admin panel 92/92 · Regression: backend 51 suites / 727 tests, Partner 252,
+          Customer 189, Admin 92 — all green; four tsc --noEmit and eslint clean.
+          Report: PHASE_H_REPORT.md · Release view: RELEASE_READINESS.md
+          AWAITING FINAL PROJECT REVIEW
+
+          The decisions worth remembering (report sections in brackets):
+            - A RISK SCORE MOVES NOTHING. The detector writes signals, opens cases and records
+              decisions; it cannot block, suspend, cancel or hold. Those stay on their own routes
+              with their own roles and step-up, and no code path reaches them from the risk
+              module. Verified by four checks after a decision (MODULE 1 §1.1).
+            - Scores are capped at 100 so one noisy rule firing repeatedly cannot manufacture
+              certainty out of repetition; 40 opens a case, which is the only automatic
+              consequence in the phase (MODULE 1).
+            - Risk evidence is COUNTS AND IDS ONLY — no phone numbers, OTPs, payment instruments
+              or IPs. A reviewer who needs to call somebody opens the customer record, where
+              reading the number is itself a permission (MODULE 1 §1.2).
+            - The detector is idempotent per hour: the window START is pinned to the hour bucket
+              and the unique index does the rest. The window END is now(), after an earlier
+              version pinned both and could never see the hour it ran in (MODULE 1 §1.3, §10.1).
+            - THREE REVENUE NUMBERS, NEVER BLENDED: booked (event day), collected (day the money
+              moved), earned (delivered only). Commission is recognised on DELIVERY — a confirmed
+              booking can still be refunded, and a figure taken back was never income. What is
+              confirmed and ahead is a labelled forecast (MODULE 2).
+            - City-wise revenue uses the EVENT's city, the same basis as Phase G's coupon rules,
+              so the two reports agree (MODULE 2).
+            - A DASH IS NOT A ZERO. Every vendor metric has a minimum sample and shows "—" with
+              the count below it. No overall score: a composite would have to price a missing
+              metric and every answer is wrong for somebody (MODULE 7).
+            - A SUBCATEGORY CANNOT CHANGE HOW THINGS ARE BOOKED. booking_type and template are
+              inherited and refused on a child; re-parenting a category that already has vendors
+              under a differently-booked parent is refused outright. One level only, enforced by
+              a trigger in both directions (MODULE 4).
+            - Cities and categories with history are NEVER deleted — 409 naming what is in the
+              way, pointing at deactivation. Old bookings know where they happened (MODULES 3, 4).
+            - An announcement cannot be sent twice: a primary key on (broadcast, person), not a
+              check. Consent is a separate opt-out that covers announcements ONLY — booking and
+              payment messages are the service, not a campaign (MODULE 5).
+            - Campaign rate limit of 5/day, 10 minutes apart, platform-wide. The constraint is
+              attention, and that failure is permanent in a way a missed campaign is not (MODULE 5).
+            - EVERY AUDIT ROW NOW CARRIES THE REQUEST THAT CAUSED IT, the same id as the booking
+              state history and the one returned in X-Request-Id. 26 hand-written inserts across
+              18 files now go through one helper that also redacts secrets (MODULE 6).
+            - The audit log, case history and delivery records are APPEND-ONLY at the database
+              level (MODULE 6 §6.3).
+            - Admin login is recorded, and so is a failed attempt on a real account — with WHY,
+              and nothing from the request body. Failures against an unknown email are not
+              recorded: there is no actor, and writing a submitted string into a list of
+              identities would record unvalidated input as a person (MODULE 6 §6.4).
+            - There is deliberately NO API that changes an admin role. Roles are set by the CLI,
+              which now leaves an audit row — the one place permissions changed was the one place
+              nothing was recorded (MODULE 6 §6.4).
+            - Recent admin activity is a separate super-only route, not a dashboard field: a live
+              feed of audit rows on a page every admin opens would quietly undo the audit log's
+              own restriction (MODULE 8).
+
+
+PHASE C — WHAT CHANGED, IN ONE PAGE
+-----------------------------------
+The equation, held by the database rather than by whoever wrote the last UPDATE:
+
+    total = available + booked + out + damaged + maintenance
+
+* `repair_qty` was one bucket for two different business facts ("damaged, being repaired or
+  cleaned"). It split into `damaged_qty` + `maintenance_qty` and STAYED as a generated column
+  holding their sum, so the four places the booking engine reads `total_qty - repair_qty` were
+  not touched. This is why booking, payment and handover are unaffected.
+
+* "Available" now always carries a moment (`?on=<ISO>`, default now). A hundred chairs booked
+  for next Saturday are a hundred free chairs today and none that day; one figure would be
+  wrong on one of the two days. The dashboard also reports what is promised ahead.
+
+* `booked` (reserved, still in the yard) is reported apart from `out` (dispatched, gone).
+  Both block the pool; only a vendor standing in their yard needs the difference.
+
+* Reservations are NOT copied into `inventory_movements`. `capacity_holds` is already the
+  reservation ledger; the history reads and merges both tables, so there is no second source
+  of truth that could drift from the engine.
+
+* The ledger now records which bucket moved and that bucket either side of the move, with a
+  CHECK that the three agree. Nothing is ever rewritten — a test proves earlier rows survive
+  an edit byte-for-byte.
+
+New endpoints:
+    POST /v1/partner/inventory/:id/stock          add|remove|damage|repair|maintenance|
+                                                  service|write_off|adjust
+    GET  /v1/partner/inventory/summary?on=        the whole yard in one query
+    GET  /v1/partner/inventory/:id/movements      merged history, keyset-paged
+    GET  /v1/partner/inventory/:id/utilisation    busiest moment ahead, spare at peak
+
+New screens (Partner App):
+    inventory/stock.tsx        the dashboard
+    inventory/[id].tsx         Stock panel + paged history
+
+One deliberate contract change: `/movements` is now the merged paged history, and the opening
+count is `initial` rather than `added`. One assertion in rental.spec.ts was updated for it.
+
+
+KNOWN GAPS CARRIED FORWARD
+--------------------------
+Phase A:  category add/edit/delete has API methods but no UI; receipt attachment on an expense
+          has no API field; task reminders have the column and index but no sweep step.
+Phase B:  inspiration pagination not wired to page 2; no inspiration detail screen; "compare"
+          control not on search result cards; no admin content-management screens.
+Phase C:  total stock is still editable from the item form (recorded, but no reason required);
+          no per-item low-stock threshold; the dashboard's moment switch is now/7/30 days
+          rather than a date picker; movement rows written before 2026-11-20 have no
+          before-and-after and never will.
+Phase D:  date and time are typed, not picked; a driver cannot photograph the gate (the dispatch
+          screen offers photos, the gate screen does not); a vendor who is also a driver has no
+          link to driver mode; a token refresh resets the gate's rate-limit budget (the hard stop
+          on guessing is still handover_codes.attempts); the customer confirms a pickup by
+          reading out the code, not from a button of their own.
+
+Phase E:  no admin screen for the escalation queue (the routes exist and are tested, the panel does
+          not) — the largest gap in the phase; evidence photos are recorded and listed but not
+          displayed; a customer can write a statement from the app but not attach a photo; the
+          repair expense is on the report but not yet in the vendor's books (Phase F); `under_review`
+          is a status nothing sets; and a counted return still raises its own damage charge, so the
+          two charge paths are not yet reconciled.
+
+Phase F:  no admin view of a vendor's expenses or profitability (deliberate — the expense book is the
+          vendor's own, and admin-side profitability belongs to Phase H); the CSV export goes through
+          the OS share sheet rather than to storage, because the app asks for no file permission; a
+          slot booking's cash balance is still confirmed by nothing, so it is shown as "collect on
+          the day" while the booking is live and dropped once the sweep completes it; no recurring
+          expenses (godown rent is typed in every month); `vendor_expenses.booking_id` records the
+          link for per-booking profitability and the index is there, but nothing reads it back yet;
+          and the two charge paths Phase E left unreconciled are still two.
+
+Phase G:  deciding a dispute does not move money by itself — somebody still raises the refund; no
+          scheduled or bulk commission changes; a flat commission larger than the booking is capped
+          at the booking silently rather than refused at publish time; the coupon city rule uses the
+          EVENT's city, which is a judgement call for a vendor in one city serving an event in
+          another; Phase E's admin escalation queue still has no screen; and the panel has no
+          browser-level test — its verdicts come from typechecking, unit tests of its pure logic,
+          and a test that reads the backend's @AdminRoles decorators and fails if the panel's role
+          map disagrees.
+
+Phase H:  city service COVERAGE IS CONFIGURED BUT NOT ENFORCED — an admin can set which categories
+          a city is open for and the rows are stored and audited, but nothing reads them back yet
+          (GET /v1/categories is city-agnostic and publicly cached). No rows means every category,
+          so an unconfigured city behaves exactly as before; the risk is a record of intent being
+          mistaken for a rule. Also: the fraud thresholds have never been tuned against real fraud, because there has not
+          been any — they are a documented starting point chosen so an ordinary customer does not
+          reach them, and the panel says so where the numbers appear; scheduled announcements are
+          stored and a draft can carry a time, but nothing dispatches them, so a person presses
+          send; "delivered" means the push left this server, which is all that is observable from
+          here; Phase E's admin escalation queue STILL has no screen; and the panel still has no
+          browser-level test.
+
+Across all eight: NOT RUN ON A DEVICE. No APK exists for either app, so every frontend verdict
+is from component tests against the real API surface with the network mocked.
+
+
+2026-12-13 … 2026-12-15 — COMMITTING THE BACKLOG, CLOSING PHASE E, AND THE RENTAL AUDIT
+---------------------------------------------------------------------------------------
+P0. 195 uncommitted files committed in six layered groups (migrations + shared package,
+    backend, admin, partner, customer, reports). No secrets, no APKs, no android/ or .env
+    staged. Backup branch: backup/pre-completion-2026-12-13.
+
+Phase E, closed.
+  * The two charge paths are reconciled. booking_charges gains booking_line_id
+    (20261213000001_charge_lines.sql), because "has this line already been billed?" could
+    previously only be answered by parsing an English description. A damage report's charge
+    now supersedes the counted return's for that line; one the customer has already answered
+    is refused (ALREADY_CHARGED) rather than quietly rewritten. Re-counting a return no
+    longer DELETEs a report's charge — charge_id is ON DELETE SET NULL, so the report used to
+    lose its money with nothing in its history saying so.
+  * under_review is set at last: an admin takes a report up, or is taken to have done so by
+    writing on it. The queue could not previously tell an unread report from one being worked.
+  * THE ESCALATION QUEUE'S API HAD NEVER BEEN REACHABLE. AdminDamageController was the only
+    admin controller stacking AuthGuard (a customer/partner token) in front of AdminGuard, so
+    every admin got a 401 before the role guard ran. The service had tests; no test had ever
+    called the routes over HTTP with an admin token. Nine new ones do.
+  * The admin escalation screen is built — queue, filters, evidence photos actually rendered
+    rather than listed as Cloudinary ids, and a decide form that says what each answer does to
+    the charge before it is pressed.
+  * A customer can attach their own photos to their account of a report, not just words.
+
+Phase H: city service coverage is enforced. GET /v1/categories?cityId= filters by it, and
+    vendor registration/edit refuses a category the city is not open for (CATEGORY_NOT_IN_CITY).
+    A city with no rows is still open for everything, so no existing deployment narrows by
+    accident, and a coverage change does not evict vendors already approved — it governs new
+    business, which is what the admin pressing the button meant.
+
+THE RENTAL MODEL, audited against a brief that said it was replacement-based. It is not, and
+    FEATURE_AUDIT.md 4K records the evidence line by line: tstzrange holds, setup/dismantle/
+    buffer windows, until_returned for late returns, advisory-locked pools re-counted under the
+    lock, total_qty untouched by renting, damaged held out until mended, every correction
+    needing a reason. One real gap: there was no hourly rate, so a four-hour hire was held for
+    four hours and charged for a day. 20261214000001_hourly_rent.sql adds rent_per = 'hour'
+    with its own min_hours/max_hours, and rental-duration.spec.ts states the whole matrix —
+    19 tests, 18 of which pass against the engine exactly as it already was.
+
+STILL OPEN, unchanged by any of this: no APK has been rebuilt since Phase C (the two debug
+    APKs on disk date from 19 and 20 November), the panel has still never been opened in a
+    browser against a real server, and scheduled announcements are still stored and never
+    dispatched.
+
+
+2026-12-17 — THE REPEATING COSTS, WIRED UP
+------------------------------------------
+Phase F's recurring expenses went in on 16 December and could never have run. Neither
+`RecurringExpensesController` nor `RecurringExpensesService` was named in a module, so every
+route under /v1/partner/finance/recurring answered 404 on a running server, and nothing at all
+called `writeDue`, so no schedule would ever have written a rent. The same shape as Phase E's
+escalation queue: a service with tests, a controller, and no line in app.module.ts. Nothing
+failed, because no test had called the routes over HTTP.
+
+  * Controller and service registered in app.module.ts.
+  * The sweep runs it. `writeDue` is a step in BookingsService.sweep — the app's only scheduler
+    — beside the scheduled announcements and the view pruning, and the run reports `recurring`
+    in its counts. Nothing is written ahead of its day; a month already written is refused by
+    the unique index rather than by a check in the service, so sixty sweeps a day still leave
+    one January rent.
+  * Nine tests in finance.spec.ts, every one over HTTP: the routes answer at all (removing the
+    module line turns this one red with a 404, which is the test the feature never had); one
+    sweep turns a schedule into an ordinary expense with its history row; two concurrent sweeps
+    write it once; the 28th is not written on the 10th; a schedule that has not started writes
+    nothing; a change does not reach the months already written; another vendor's schedule is
+    the same 404 as one that was never real.
+  * TWO 500s THAT ONLY THE WIRING MADE REACHABLE, both fixed in recurring.service.ts. A PATCH
+    naming `endsOn` and not `startsOn` was compared against nothing — `check` can only compare
+    two fields the patch both carries — so an end before the start reached the table's CHECK and
+    came back as a 500 for what is a typo. It is now read under the row's lock and answered as
+    a 400. And stopping a schedule that starts next month set `ends_on` to today, which the same
+    CHECK refused; it now ends where it was going to begin.
+  * database/schema.sql and tables.md regenerated: migration 20261216000002 had never reached
+    them, and it had never been applied to the local dev database either.
+
+THE PARTNER APP'S SCREENS, the same day. The routes were reachable and nobody could reach them:
+    a vendor cannot call an API. Two screens under app/finance/recurring/ — a list of what
+    repeats, and a form to set one up or change it — reached from the expense book's header and
+    from the P&L page.
+
+  * The day of the month is one of thirty-one, so it is TAPPED, never typed, and the 31st says
+    what a short month does to it before it is saved rather than after. "From this month" and
+    "from next month" are the two starts a vendor actually means; the box stays underneath for
+    anything else.
+  * NOTHING ON THESE SCREENS WORKS OUT WHEN THE NEXT RENT LANDS. The clamping and the catch-up
+    are the server's arithmetic, and a phone that guessed at them would eventually disagree with
+    the book it is describing. The only arithmetic is rupees into paise, as on the expense form.
+  * Clearing the end box sends `endsOn: null` rather than leaving the field out, so a PATCH
+    cannot quietly keep an end date the vendor has just removed.
+  * Stopping is offered once and never on a schedule already stopped — which would be asking for
+    a 404 — and the dialog says what stopping does NOT do: the months already in the book stay.
+  * 11 tests in the Partner app's finance suite. Partner 265/265, four tsc --noEmit exit 0.
+
+STILL MISSING: bulk commission (17 December) is in the state recurring expenses was in this
+    morning on the admin side — backend and tests, no panel screen.

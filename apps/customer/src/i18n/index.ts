@@ -1,11 +1,11 @@
 // App text in English (default) and Hindi. Hindi is chosen only from Profile → Language.
+// The text itself lives in @eventseva/app-shared/src/i18n, shared with the website.
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import type { Language } from '@eventseva/app-shared';
-import en from './en.json';
-import hi from './hi.json';
+import { resources } from '@eventseva/app-shared/src/i18n';
 
-export const resources = { en: { translation: en }, hi: { translation: hi } } as const;
+export { resources };
 
 i18n.use(initReactI18next).init({
   resources,

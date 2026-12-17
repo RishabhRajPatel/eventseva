@@ -6,11 +6,13 @@ import { AppError } from '../common/errors';
 import { Db, Queryable } from '../db/db.service';
 import { notify } from '../notifications/notify';
 import { CloudinaryService } from '../media/cloudinary.service';
-import { breakPeriods, checkPricing, daysBefore, checkRules, checkValues, effectiveRules, VENDOR_RULE_KEYS } from './rules';
+import { breakPeriods, checkPricing, daysBefore, checkRules, checkValues, effectiveRules, PLAN_RULE_KEYS, VENDOR_RULE_KEYS, withPlanRules } from './rules';
 import { servicePoolKey } from './booking-types';
+import { lockPool, peakUsed, RESOURCE_COUNT } from './reservations';
 import { recordConfigChange } from './config-history';
 import { allQuestions, checkEventTypes, checkPlans, checkVendorQuestions, pickPlan } from './service-config';
 import type { BookingTypeKey, CategoryTemplate, FieldDef, Pricing, RatePlan, ResourceKind, RuleSet } from './types';
+import { writeAudit } from '../admin/audit';
 
 export const MAX_ENGINE_SERVICES = 30;
 export const MAX_RESOURCES = 300;
@@ -158,6 +160,8 @@ export class EngineCatalogService {
       staffKind: tpl.staffKind ?? null,
       defaultRules: v.booking_type === 'slot' ? {} : effectiveRules(v.booking_type, tpl, {}),
       vendorRuleKeys: VENDOR_RULE_KEYS,
+      // A rate plan may set all but the two that size a pool the whole service shares.
+      planRuleKeys: PLAN_RULE_KEYS,
       resourceFields: RESOURCE_FIELDS,
     };
   }
@@ -256,6 +260,7 @@ export class EngineCatalogService {
         throw new AppError('NOT_FOUND', 'Service not found.', HttpStatus.NOT_FOUND);
       }
       const c = await this.checkService(client, v, body, cur);
+      if (c.rules) await this.assertLimitsStillCover(client, { id, vendorId: v.id, type: v.booking_type, tpl: v.template ?? {}, resourceId: c.resourceId }, cur.rules ?? {}, c.rules);
       // Each change to what customers book is kept, with the version it made.
       await recordConfigChange(client, id, userId, cur, { pricing: c.pricing, rules: c.rules, questions: c.questions, plans: c.plans, event_types: c.eventTypes });
       await client.query(
@@ -273,6 +278,65 @@ export class EngineCatalogService {
       );
       return this.db.one(client, `SELECT ${SERVICE_COLUMNS} FROM services s WHERE s.id = $1`, [id]);
     });
+  }
+
+  /**
+   * A vendor may not promise less than they have already promised.
+   *
+   * `maxConcurrent` and a day's guest `capacity` are the pool sizes a vendor *chooses* rather than
+   * counts, so unlike stock and head-count `holdPool` keeps the figure each booking was priced with
+   * (see `Recount`). That is only safe while nobody can lower one underneath the bookings already
+   * holding it — otherwise the oversell walks in through the front door with no race at all, which
+   * is how the counted pools turned out to be losing it.
+   *
+   * So the save is refused, the way cutting committed stock (STOCK_COMMITTED) and standing down a
+   * booked person (RESOURCE_BOOKED) already are: what is booked stays booked, and the vendor
+   * cancels or finishes those bookings before offering less. Under each pool's own lock, so a
+   * booking priced against the old limit cannot land its hold between the count and the update.
+   */
+  private async assertLimitsStillCover(
+    q: Queryable,
+    svc: { id: string; vendorId: string; type: BookingTypeKey; tpl: CategoryTemplate; resourceId: string | null },
+    before: RuleSet,
+    after: RuleSet,
+  ) {
+    const was = effectiveRules(svc.type, svc.tpl, before);
+    const now = effectiveRules(svc.type, svc.tpl, after);
+    const checks: { poolKey: string; limit: number; what: string }[] = [];
+
+    // Several teams at once, which is only a pool while no single resource is named for the service.
+    if (!svc.resourceId && (now.maxConcurrent ?? 1) < (was.maxConcurrent ?? 1)) {
+      checks.push({ poolKey: servicePoolKey(svc.id), limit: now.maxConcurrent ?? 1, what: 'teams working at once' });
+    }
+    const lowering = now.capacity !== undefined && (was.capacity === undefined || now.capacity < was.capacity);
+    if (lowering && svc.type === 'staffing') {
+      // Here `capacity` only binds while the vendor has listed nobody; with people on the books the
+      // head-count is the real limit and refusing on `capacity` would turn away an honest save.
+      const have = await this.db.one<{ n: number }>(q, RESOURCE_COUNT, [svc.vendorId, 'staff']);
+      if (!have!.n) checks.push({ poolKey: `staff:${svc.tpl.staffKind ?? svc.id}:${svc.vendorId}`, limit: now.capacity!, what: 'workers' });
+    } else if (lowering) {
+      // One pool per day, so every day already taking guests has to be asked separately.
+      const pools = (await q.query<{ pool_key: string }>(
+        `SELECT DISTINCT pool_key FROM capacity_holds
+          WHERE pool_key LIKE $1 AND (upper(period) > now() OR until_returned)
+            AND (status = 'active' OR (status = 'hold' AND expires_at > now()))`,
+        [`guests:${svc.id}:%`],
+      )).rows;
+      for (const p of pools) checks.push({ poolKey: p.pool_key, limit: now.capacity!, what: `guests on ${p.pool_key.split(':')[2]}` });
+    }
+
+    for (const c of checks) {
+      await lockPool(q, c.poolKey);
+      const committed = await peakUsed(q, c.poolKey, new Date());
+      if (c.limit < committed) {
+        throw new AppError(
+          'LIMIT_COMMITTED',
+          `You have ${committed} booked already (${c.what}), so this cannot go below ${committed}. Cancel or finish those bookings first.`,
+          HttpStatus.CONFLICT,
+          { committed, limit: c.limit, what: c.what },
+        );
+      }
+    }
   }
 
   /**
@@ -324,9 +388,8 @@ export class EngineCatalogService {
         `UPDATE services SET is_active = $2, admin_disabled_at = CASE WHEN $2 THEN NULL ELSE now() END, admin_disabled_reason = CASE WHEN $2 THEN NULL ELSE $3 END WHERE id = $1`,
         [id, active, why],
       );
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, $2, 'service', $3, $4, $5)`,
-        [adminId, active ? 'service.enable' : 'service.disable', id, { active: s.is_active }, { active, reason: why }],
+      await writeAudit(client,
+        adminId, active ? 'service.enable' : 'service.disable', 'service', id, { active: s.is_active }, { active, reason: why },
       );
       await notify(client, s.user_id, 'service_status', active
         ? { en: { title: 'Service back on EventSeva', body: `${s.title} can be booked again.` }, hi: { title: 'सेवा फिर से चालू', body: `${s.title} फिर से बुक हो सकती है।` } }
@@ -413,7 +476,10 @@ export class EngineCatalogService {
       if (body.name !== undefined) this.checkResource(cur.kind, body.name, cur.attributes);
       const keyField = cur.kind === 'vehicle' ? 'registration' : cur.kind === 'driver' ? 'licence_last4' : null;
       const recheck = keyField && attrs[keyField] !== cur.attributes[keyField];
-      if (body.status && body.status !== 'active') await this.assertNoBookingsAhead(client, id);
+      if (body.status && body.status !== 'active') {
+        await this.assertNoBookingsAhead(client, id);
+        await this.assertPoolStillCovered(client, v.id, id, cur.kind);
+      }
       try {
         await client.query(
           `UPDATE resources SET name = COALESCE($2, name), attributes = $3, status = COALESCE($4, status),
@@ -440,12 +506,57 @@ export class EngineCatalogService {
     if (ahead!.n) throw new AppError('RESOURCE_BOOKED', `This has ${ahead!.n} booking(s) ahead. Cancel or finish them first.`, HttpStatus.CONFLICT, { bookings: ahead!.n });
   }
 
+  /**
+   * Staff and drivers are booked as a place in a pool rather than as themselves: the hold sits in
+   * `capacity_holds` under `staff:<kind>:<vendor>` and names nobody, so `assertNoBookingsAhead`
+   * searching `reservations` for this one person finds nothing and waves the change through. Three
+   * waiters booked for Saturday and three on the books, and the vendor could delete one on Friday
+   * — no race needed, just the two checks looking in different places.
+   *
+   * So ask the question the pool actually cares about, the one `InventoryService.update` asks
+   * before a vendor cuts stock: once this person is gone, do the people left still cover the most
+   * the pool has promised at any one moment from now on?
+   *
+   * Under the pool's own lock, so a booking cannot be priced against the old head-count and slip
+   * its hold in between this count and the update — the other half of the same race is
+   * `holdPool`'s re-read (see `Recount`).
+   */
+  private async assertPoolStillCovered(q: Queryable, vendorId: string, resourceId: string, kind: ResourceKind) {
+    if (kind !== 'staff' && kind !== 'driver') return;
+    const driverPool = `staff:driver:${vendorId}`;
+    // A vendor's staff feed every `staff:…` pool of theirs except the drivers' one, which is its
+    // own count. The middle segment is the category's `staffKind`, so it is not known from here.
+    const pools = (await q.query<{ pool_key: string }>(
+      `SELECT DISTINCT pool_key FROM capacity_holds
+        WHERE vendor_id = $1 AND pool_key LIKE 'staff:%' AND pool_key ${kind === 'driver' ? '=' : '<>'} $2
+          AND (upper(period) > now() OR until_returned)
+          AND (status = 'active' OR (status = 'hold' AND expires_at > now()))`,
+      [vendorId, driverPool],
+    )).rows;
+    if (!pools.length) return;
+    const have = await this.db.one<{ n: number }>(q, RESOURCE_COUNT, [vendorId, kind]);
+    const left = have!.n - 1;
+    for (const { pool_key } of pools) {
+      await lockPool(q, pool_key);
+      const committed = await peakUsed(q, pool_key, new Date());
+      if (left < committed) {
+        throw new AppError(
+          'RESOURCE_BOOKED',
+          `${committed} ${committed === 1 ? 'person is' : 'people are'} already booked for jobs ahead and you would be left with ${left}. Cancel or finish those bookings first.`,
+          HttpStatus.CONFLICT,
+          { committed, wouldHave: left, resourceId },
+        );
+      }
+    }
+  }
+
   async removeResource(userId: string, id: string) {
     await this.db.tx(async (client) => {
       const v = await this.vendor(client, userId, true);
-      const r = await this.db.one(client, `SELECT 1 FROM resources WHERE id = $1 AND vendor_id = $2 AND kind <> 'crew' AND status <> 'inactive' FOR UPDATE`, [id, v.id]);
+      const r = await this.db.one<{ kind: ResourceKind }>(client, `SELECT kind FROM resources WHERE id = $1 AND vendor_id = $2 AND kind <> 'crew' AND status <> 'inactive' FOR UPDATE`, [id, v.id]);
       if (!r) throw new AppError('NOT_FOUND', 'Not found.', HttpStatus.NOT_FOUND);
       await this.assertNoBookingsAhead(client, id);
+      await this.assertPoolStillCovered(client, v.id, id, r.kind);
       await client.query(`UPDATE resources SET status = 'inactive', updated_at = now() WHERE id = $1`, [id]);
       await client.query(`UPDATE services SET is_active = false WHERE resource_id = $1 AND booking_type = 'transport'`, [id]);
     });
@@ -522,10 +633,27 @@ export class EngineCatalogService {
       }
       const status = decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'suspended';
       await client.query(`UPDATE resources SET verification = $2, reject_reason = $3, updated_at = now() WHERE id = $1`, [id, status, decision === 'approve' ? null : reason!.trim()]);
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, $2, 'resource', $3, $4, $5)`,
-        [adminId, `resource.${decision}`, id, { verification: r.verification }, { verification: status, reason: reason ?? null }],
+      await writeAudit(client,
+        adminId, `resource.${decision}`, 'resource', id, { verification: r.verification }, { verification: status, reason: reason ?? null },
       );
+      // A driver taken off the road is one fewer in the vendor's pool, and trips are booked against
+      // that pool rather than against any one driver, so the vendor can be left owing more trips
+      // than they have people. A licence decision is never blocked for that — it is exactly when
+      // you want the driver off the road — but it must not happen silently either, which is what it
+      // did before: `holdPool`'s re-read stops *new* bookings being priced against the old count,
+      // and the trips already taken are the vendor's to reassign or cancel, so tell them.
+      if (decision !== 'approve' && r.kind === 'driver') {
+        const pool = `staff:driver:${r.vendor_id}`;
+        await lockPool(client, pool);
+        const committed = await peakUsed(client, pool, new Date());
+        const have = await this.db.one<{ n: number }>(client, RESOURCE_COUNT, [r.vendor_id, 'driver']);
+        if (committed > have!.n) {
+          await notify(client, r.user_id, 'driver_pool_short', {
+            en: { title: 'A trip needs another driver', body: `${r.name} can no longer drive, and you have ${committed} trip(s) booked for ${have!.n} driver(s). Reassign or cancel.` },
+            hi: { title: 'एक ट्रिप के लिए दूसरा ड्राइवर चाहिए', body: `${r.name} अब नहीं चला सकते, और आपके ${have!.n} ड्राइवर पर ${committed} ट्रिप बुक हैं। बदलें या रद्द करें।` },
+          }, { resourceId: id, committed, drivers: have!.n }, 'partner');
+        }
+      }
       await notify(client, r.user_id, 'resource_verified', decision === 'approve'
         ? { en: { title: `${r.name} approved`, body: 'Customers can now book it.' }, hi: { title: `${r.name} मंज़ूर`, body: 'अब ग्राहक इसे बुक कर सकते हैं।' } }
         : { en: { title: `${r.name} ${decision === 'reject' ? 'not approved' : 'suspended'}`, body: `${reason}.` }, hi: { title: `${r.name} ${decision === 'reject' ? 'मंज़ूर नहीं' : 'रोका गया'}`, body: `${reason}।` } },
@@ -618,7 +746,7 @@ export class EngineCatalogService {
     );
     if (!s) throw new AppError('ITEM_NOT_FOUND', 'This service is not offered any more.', HttpStatus.NOT_FOUND);
     const plan = planId === undefined ? null : pickPlan(s.plans, planId);
-    const rules = effectiveRules(s.booking_type, s.template ?? {}, { ...(s.rules ?? {}), ...(plan?.rules ?? {}) });
+    const rules = effectiveRules(s.booking_type, s.template ?? {}, withPlanRules(s.rules, plan?.rules));
     const now = new Date();
     const today = istDayOf(now);
     const dayStart = new Date(`${date}T00:00:00+05:30`);
@@ -731,7 +859,7 @@ export class EngineCatalogService {
           /** Ways to book: the customer picks one (planId); each has its own price and the rules it changes. */
           plans: (s.plans ?? []).map((pl) => ({
             id: pl.id, name: pl.name, description: pl.description ?? null, pricing: pl.pricing,
-            rules: ruleView(effectiveRules(s.booking_type, tpl, { ...(s.rules ?? {}), ...(pl.rules ?? {}) })),
+            rules: ruleView(effectiveRules(s.booking_type, tpl, withPlanRules(s.rules, pl.rules))),
           })),
           resource,
           addons: addons.filter((a) => !a.serviceId || a.serviceId === s.id),

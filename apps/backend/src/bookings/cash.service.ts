@@ -5,6 +5,7 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { AppError } from '../common/errors';
 import { AppConfig, CONFIG } from '../config';
 import { Db, Queryable } from '../db/db.service';
+import { SettingsService } from '../admin/settings.service';
 import { notify } from '../notifications/notify';
 
 export type CashKind = 'advance' | 'balance' | 'deposit' | 'deposit_return' | 'refund';
@@ -43,6 +44,7 @@ export class CashService {
   constructor(
     private readonly db: Db,
     @Inject(CONFIG) private readonly config: AppConfig,
+    private readonly settings: SettingsService,
   ) {}
 
   /** A vendor with too much (or too old) unpaid commission cannot take new cash bookings. */
@@ -53,7 +55,7 @@ export class CashService {
       [vendorId],
     );
     const tooOld = d!.oldest && Date.now() - new Date(d!.oldest).getTime() > DUES_MAX_AGE_DAYS * 86_400_000;
-    if (d!.open > this.config.cashDuesLimitPaise || tooOld) {
+    if (d!.open > (await this.settings.inTx(q)).cashDuesLimitPaise || tooOld) {
       throw new AppError('CASH_NOT_AVAILABLE', 'This vendor cannot take cash bookings right now. Please pay online.', HttpStatus.CONFLICT);
     }
   }
@@ -74,14 +76,29 @@ export class CashService {
   /** Cash taken or given back, as the vendor records it. The customer gets a notification each time. */
   async record(vendorUserId: string, bookingId: string, kind: CashKind, amountPaise: number, note?: string) {
     await this.db.tx(async (client) => {
-      const b = await this.db.one<{ id: string; customer_id: string; status: string; pay_mode: string; amount_paise: number; deposit_paise: number }>(
+      const b = await this.db.one<{ id: string; customer_id: string; status: string; pay_mode: string; booking_type: string; amount_paise: number; deposit_paise: number; advance_paise: number }>(
         client,
-        `SELECT b.id, b.customer_id, b.status, b.pay_mode, b.amount_paise, b.deposit_paise
+        `SELECT b.id, b.customer_id, b.status, b.pay_mode, b.booking_type, b.amount_paise, b.deposit_paise, b.advance_paise
            FROM bookings b JOIN vendors v ON v.id = b.vendor_id WHERE b.id = $1 AND v.user_id = $2 FOR UPDATE OF b`,
         [bookingId, vendorUserId],
       );
       if (!b) throw new AppError('BOOKING_NOT_FOUND', 'Booking not found.', HttpStatus.NOT_FOUND);
-      if (b.pay_mode !== 'cash') throw new AppError('NOT_CASH_BOOKING', 'This booking is paid online, not in cash.', HttpStatus.CONFLICT);
+      /**
+       * A slot booking's balance really is handed over on the day.
+       *
+       * The advance goes through the gateway and the rest is cash in the vendor's hand at the
+       * event — recorded nowhere, which is why `receivables` could only ever show it as "collect on
+       * the day" and then drop it at completion, leaving a vendor to chase money they were holding.
+       * So a `balance` receipt is allowed on one even though it is not a `pay_mode = 'cash'`
+       * booking. Everything else stays refused: a rental's balance goes through the gateway, and
+       * recording cash against it would be a second answer to how much has been paid.
+       */
+      // Only an *online* slot booking: on a cash one the advance was never taken through the
+      // gateway, so the whole amount is still collectable in hand and nothing here changes.
+      const slotBalance = b.pay_mode !== 'cash' && b.booking_type === 'slot' && kind === 'balance';
+      if (b.pay_mode !== 'cash' && !slotBalance) {
+        throw new AppError('NOT_CASH_BOOKING', 'This booking is paid online, not in cash.', HttpStatus.CONFLICT);
+      }
       const giving = KIND_TEXT[kind].given;
       const open = giving ? ['confirmed', 'completed', 'cancelled_by_customer', 'cancelled_by_vendor'] : ['confirmed', 'completed'];
       if (!open.includes(b.status) || (kind === 'deposit' && b.status !== 'confirmed')) {
@@ -94,7 +111,9 @@ export class CashService {
         [b.id],
       ))!.sum;
       // Never more than the booking (with agreed charges) or the deposit; never give back more than was taken.
-      const max = kind === 'advance' || kind === 'balance' ? b.amount_paise + charges - s.receivedPaise
+      // On a slot booking the advance was taken online, so only the rest can be collected in hand.
+      const collectable = slotBalance ? b.amount_paise - b.advance_paise : b.amount_paise;
+      const max = kind === 'advance' || kind === 'balance' ? collectable + charges - s.receivedPaise
         : kind === 'deposit' ? b.deposit_paise - s.depositHeldPaise
         : kind === 'deposit_return' ? s.depositHeldPaise
         : s.receivedPaise;
@@ -185,6 +204,6 @@ export class CashService {
       [vendorUserId],
     );
     const openPaise = rows.filter((r) => r.status === 'open').reduce((a, r) => a + Number(r.remainingPaise), 0);
-    return { openPaise, limitPaise: this.config.cashDuesLimitPaise, items: rows };
+    return { openPaise, limitPaise: (await this.settings.get()).cashDuesLimitPaise, items: rows };
   }
 }

@@ -76,12 +76,51 @@ export async function peakUsed(q: Queryable, poolKey: string, from: Date): Promi
 
 export const lockPool = (q: Queryable, poolKey: string) => q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [poolKey]);
 
+/**
+ * How big the pool really is, now that this transaction holds its lock.
+ *
+ * `need.total` was worked out while pricing, several statements before the lock was taken, and for
+ * a counted pool it is a number that can change in between: `total_qty - repair_qty` of an item the
+ * vendor owns, or how many of their staff are still on the books. The guards on the other side —
+ * `InventoryService.update`'s STOCK_COMMITTED, `EngineCatalogService`'s RESOURCE_BOOKED — count the
+ * holds that exist when *they* run, so neither side may read a stale answer, or a booking priced
+ * against ten chairs still takes all ten after the vendor cut the item to two.
+ *
+ * Re-reading here closes it, because the change can only be in one of two places by now: already
+ * committed, and so visible to this read; or still waiting for this pool's lock, in which case it
+ * will count this hold when it gets it. An item deleted or archived since pricing has nothing left
+ * to give, and the booking is refused rather than taking stock that is no longer listed.
+ *
+ * A pool with no `recount` keeps the size it was priced with — see `Recount` for why that is the
+ * right answer for a number the vendor chooses rather than counts.
+ */
+async function poolTotal(q: Queryable, need: Extract<Need, { kind: 'pool' }>): Promise<number> {
+  if (!need.recount) return need.total;
+  if (need.recount.of === 'item') {
+    const r = await q.query<{ usable: number }>(
+      'SELECT (total_qty - repair_qty) AS usable FROM inventory_items WHERE id = $1 AND deleted_at IS NULL',
+      [need.recount.itemId],
+    );
+    return Math.min(need.total, r.rows[0]?.usable ?? 0);
+  }
+  const r = await q.query<{ n: number }>(RESOURCE_COUNT, [need.recount.vendorId, need.recount.resourceKind]);
+  return Math.min(need.total, r.rows[0]?.n ?? 0);
+}
+
+/**
+ * The people a vendor can actually send: the same count `EngineService.load` prices against, so the
+ * two cannot disagree about how many there are.
+ */
+export const RESOURCE_COUNT = `SELECT count(*)::int AS n FROM resources
+   WHERE vendor_id = $1 AND kind = $2 AND status = 'active' AND verification IN ('approved', 'not_required')`;
+
 export async function holdPool(q: Queryable, need: Extract<Need, { kind: 'pool' }>, h: Holding) {
   const [from, until] = need.period ?? [h.from, h.until];
   // One transaction at a time per pool: count, then insert, with nobody slipping in between.
   await lockPool(q, need.poolKey);
+  const total = await poolTotal(q, need);
   const used = await poolUsed(q, need.poolKey, from, until, h.bookingId);
-  if (used + need.qty > need.total) throw new Unavailable(need.label, { available: Math.max(0, need.total - used), requested: need.qty });
+  if (used + need.qty > total) throw new Unavailable(need.label, { available: Math.max(0, total - used), requested: need.qty });
   await q.query(
     `INSERT INTO capacity_holds (pool_key, vendor_id, booking_id, qty, period, status, expires_at) VALUES ($1, $2, $3, $4, $5::tstzrange, $6, $7)`,
     [need.poolKey, h.vendorId, h.bookingId, need.qty, range(from, until), h.status, h.expiresAt],
@@ -137,7 +176,9 @@ export async function renewAll(q: Queryable, needs: Need[], h: Holding) {
 
 export async function releaseAll(q: Queryable, bookingId: string) {
   await q.query(`UPDATE reservations SET status = 'released' WHERE booking_id = $1 AND status IN ('hold', 'active')`, [bookingId]);
-  await q.query(`UPDATE capacity_holds SET status = 'released' WHERE booking_id = $1 AND status IN ('hold', 'active')`, [bookingId]);
+  // `released_at` is what lets the stock history say when the units came back to the pool; without
+  // it a vendor's history shows a booking taking 20 chairs and never giving them up.
+  await q.query(`UPDATE capacity_holds SET status = 'released', released_at = now() WHERE booking_id = $1 AND status IN ('hold', 'active')`, [bookingId]);
 }
 
 /** Moves a booking's live holds to a new time range (extension / reschedule) or fails without changing anything. */

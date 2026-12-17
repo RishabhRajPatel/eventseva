@@ -305,7 +305,9 @@ describe('coupons, featured listings, refunds, cities, audit, exports', () => {
       await newCoupon().expect(201);
       await as(superAdmin).post('/v1/admin/cities', { name: 'Kanpur', nameHi: 'कानपुर', state: 'Uttar Pradesh' }).expect(201);
       const all = (await as(superAdmin).get('/v1/admin/audit').expect(200)).body;
-      expect(all.items.map((i: { action: string }) => i.action)).toEqual(['city.create', 'coupon.create']);
+      // Phase H records admin logins too; this test is about what the *actions* wrote.
+      expect(all.items.map((i: { action: string }) => i.action).filter((a: string) => !a.startsWith('admin.login')))
+        .toEqual(['city.create', 'coupon.create']);
       expect(all.items[1]).toMatchObject({ adminEmail: 'finance@eventseva.test', adminRole: 'finance', targetType: 'coupon' });
       const only = (await as(superAdmin).get('/v1/admin/audit?action=coupon').expect(200)).body.items;
       expect(only).toHaveLength(1);

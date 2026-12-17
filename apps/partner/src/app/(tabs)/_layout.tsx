@@ -57,7 +57,7 @@ export default function TabsLayout() {
           tabBarInactiveTintColor: c.ink,
           tabBarStyle: { backgroundColor: c.white, borderTopColor: c.lavender, height: 68 + insets.bottom, paddingTop: 6 },
           tabBarLabelStyle: { fontFamily: f.bodyBold, fontSize: text.xs },
-          tabBarBadgeStyle: { backgroundColor: c.danger, color: c.white, fontSize: 11 },
+          tabBarBadgeStyle: { backgroundColor: c.danger, color: c.white, fontSize: text.xs },
           sceneStyle: { backgroundColor: c.cream },
         }}
       >

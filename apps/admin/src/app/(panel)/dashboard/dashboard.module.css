@@ -23,18 +23,18 @@ a.stat:hover {
 }
 
 .statLabel {
-  font-size: 0.875rem;
+  font-size: var(--text-label);
 }
 
 .statValue {
-  font-size: 1.75rem;
+  font-size: var(--text-display);
   font-weight: 700;
   color: var(--royal);
   font-variant-numeric: tabular-nums;
 }
 
 .statHint {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
@@ -99,7 +99,7 @@ a.stat:hover {
   align-items: center;
   padding: 0.5rem 0;
   border-bottom: 1px solid var(--lavender);
-  font-size: 0.875rem;
+  font-size: var(--text-label);
 }
 
 .rows li:last-child {
@@ -131,7 +131,7 @@ a.stat:hover {
 }
 
 .alertsTitle {
-  font-size: 1.125rem;
+  font-size: var(--text-subhead);
   color: var(--danger);
 }
 
@@ -170,13 +170,13 @@ a.stat:hover {
 }
 
 .alertTime {
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   font-weight: 700;
   white-space: nowrap;
 }
 
 .alertTodo {
-  font-size: 0.875rem;
+  font-size: var(--text-label);
 }
 
 /* ---------- SMS budget ---------- */
@@ -190,7 +190,7 @@ a.stat:hover {
 }
 
 .smsValue {
-  font-size: 1.5rem;
+  font-size: var(--text-xxl);
   font-weight: 700;
   color: var(--royal);
   font-variant-numeric: tabular-nums;

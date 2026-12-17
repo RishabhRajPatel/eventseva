@@ -3,6 +3,7 @@ import { AppConfig, CONFIG } from '../config';
 import { AppError } from '../common/errors';
 import { Db, Queryable } from '../db/db.service';
 import { PAYMENT_GATEWAY, PaymentGateway } from './gateway';
+import { writeAudit } from '../admin/audit';
 
 /** Wait before attempt n+1 (minutes); after the last one the refund is marked failed and the team alerted. */
 const RETRY_MIN = [1, 5, 15, 60, 180, 360, 720];
@@ -29,6 +30,8 @@ interface Due {
 export class RefundsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('Refunds');
   private timer?: NodeJS.Timeout;
+  /** The flush in flight, so shutdown can wait for it and ticks never overlap. */
+  private running?: Promise<unknown>;
 
   constructor(
     private readonly db: Db,
@@ -38,12 +41,20 @@ export class RefundsService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     if (this.config.bookingSweepSec > 0) {
-      this.timer = setInterval(() => void this.flush(), 60_000);
+      this.timer = setInterval(() => {
+        // Sending a backlog to the gateway can outlast the interval; never stack two flushes.
+        if (this.running) return;
+        this.running = this.flush().finally(() => {
+          this.running = undefined;
+        });
+      }, 60_000);
     }
   }
 
-  onModuleDestroy() {
+  /** Lets a flush that is already running finish, so a deploy never cuts one in half. */
+  async onModuleDestroy() {
     if (this.timer) clearInterval(this.timer);
+    await this.running;
   }
 
   /** Records a refund inside the caller's transaction; nothing is sent until it commits. */
@@ -130,9 +141,8 @@ export class RefundsService implements OnModuleInit, OnModuleDestroy {
         `INSERT INTO refunds (booking_id, razorpay_payment_id, amount_paise, reason) VALUES ($1, $2, $3, $4) RETURNING id`,
         [r.booking_id, r.razorpay_payment_id, r.amount_paise, `${r.reason}:retry`],
       );
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'refund.retry', 'booking', $2, $3, $4)`,
-        [adminId, r.booking_id, { refundId }, { newRefundId: row!.id, amountPaise: r.amount_paise }],
+      await writeAudit(client,
+        adminId, 'refund.retry', 'booking', r.booking_id, { refundId }, { newRefundId: row!.id, amountPaise: r.amount_paise },
       );
       return row!.id;
     });

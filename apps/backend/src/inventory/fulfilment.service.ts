@@ -5,6 +5,7 @@
 // disputes them (silence for 48 h counts as accepted, an admin settles disputes), and the agreed
 // amount comes out of the security deposit before the rest is refunded.
 import { depositHeldSql } from '../bookings/cash.service';
+import { chargedOnLines } from '../bookings/line-charges';
 import { HandoverCodes } from '../engine/handover-code';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { AppError } from '../common/errors';
@@ -13,6 +14,7 @@ import { notify } from '../notifications/notify';
 import { postBookingEvent } from '../chat/booking-events';
 import { RefundsService } from '../payments/refunds.service';
 import { CloudinaryService, type SignedUpload } from '../media/cloudinary.service';
+import { writeAudit } from '../admin/audit';
 
 /** Bookings whose extra charges the customer answers here (rentals: damage; cars: km, hours, fuel …). */
 export const CHARGEABLE = ['rental', 'transport'];
@@ -24,6 +26,10 @@ const MAX_PHOTOS = 10;
 export interface LineQty {
   lineId: string;
   qty: number;
+  /** Phase E: the condition these units were in as they left the yard. */
+  condition?: 'new' | 'good' | 'used' | 'needs_repair';
+  /** Defects the item already had, written down so they are not charged for on the way back. */
+  defects?: string;
 }
 export interface ReturnLine {
   lineId: string;
@@ -43,6 +49,28 @@ export interface StepBody {
   /** The customer's handover code: the customer was there and agrees with this record. */
   customerCode?: string;
 }
+
+/**
+ * Who is doing a step.
+ *
+ * Phase D put a driver at the gate, and the two questions a step has to answer stopped having the
+ * same answer. *Whose booking is this?* is still the vendor's — it is their stock, their customer
+ * and their lock. *Who pressed the button?* may now be a driver they assigned. Keeping them apart
+ * means the record says the driver's name while the authorization still runs through the vendor,
+ * and no step had to learn what a delivery run is.
+ *
+ * The caller is responsible for having established that `actorId` may act for `vendorUserId` —
+ * `DeliveryService` does it by finding a live run the driver is assigned to.
+ */
+export interface StepActor {
+  /** The vendor's user: how the booking is found and locked. */
+  vendorUserId: string;
+  /** The person doing it — the vendor, or a driver of theirs. Goes on the record. */
+  actorId: string;
+}
+
+/** The common case: a vendor doing their own step. */
+export const asVendor = (vendorUserId: string): StepActor => ({ vendorUserId, actorId: vendorUserId });
 
 interface RentalBooking {
   id: string;
@@ -162,7 +190,8 @@ export class FulfilmentService {
    * Leaves for the venue. From now the stock counts as out until the return is verified, even past
    * the booking's end, so a late return can never be double-booked.
    */
-  async dispatch(vendorUserId: string, bookingId: string, input: LineQty[], body: StepBody) {
+  async dispatch(actor: StepActor, bookingId: string, input: LineQty[], body: StepBody) {
+    const { vendorUserId, actorId } = actor;
     await this.db.tx(async (client) => {
       const b = await this.lock(client, bookingId, { vendorUserId });
       this.expect(b, ['scheduled', 'preparing'], 'dispatch');
@@ -172,26 +201,37 @@ export class FulfilmentService {
       if (!chosen.some((c) => c.input.qty > 0)) throw new AppError('VALIDATION', 'Dispatch at least one item.');
       for (const { line, input: i } of chosen) {
         if (i.qty > line.qty) throw new AppError('QUANTITY_OUT_OF_RANGE', `${line.item_snapshot.name}: only ${line.qty} were booked.`, HttpStatus.BAD_REQUEST, { lineId: line.id, max: line.qty });
-        await client.query('UPDATE booking_lines SET loaded_qty = GREATEST(loaded_qty, $2), dispatched_qty = $2 WHERE id = $1', [line.id, i.qty]);
+        // Phase E, STEP 2: what these units were like when they left. Optional, and written once —
+        // a later dispatch of the same line does not overwrite a condition already recorded, because
+        // the "before" a damage report is argued against must not move after the fact.
+        await client.query(
+          `UPDATE booking_lines
+              SET loaded_qty = GREATEST(loaded_qty, $2), dispatched_qty = $2,
+                  dispatch_condition = COALESCE(dispatch_condition, $3),
+                  dispatch_note = COALESCE(dispatch_note, $4)
+            WHERE id = $1`,
+          [line.id, i.qty, i.condition ?? null, i.defects?.trim() || null],
+        );
         if (i.qty) {
           await client.query(`INSERT INTO inventory_movements (inventory_item_id, booking_id, kind, qty, actor_id) VALUES ($1, $2, 'dispatch', $3, $4)`, [
-            line.inventory_item_id, b.id, i.qty, vendorUserId,
+            line.inventory_item_id, b.id, i.qty, actorId,
           ]);
         }
       }
       await client.query(`UPDATE capacity_holds SET until_returned = true WHERE booking_id = $1 AND status = 'active'`, [b.id]);
       await client.query(`UPDATE bookings SET fulfilment = 'dispatched', updated_at = now() WHERE id = $1`, [b.id]);
-      await this.record(client, b, 'dispatch', vendorUserId, body, { lines: input });
-      await this.event(client, b, 'dispatched', vendorUserId, { lines: input });
+      await this.record(client, b, 'dispatch', actorId, body, { lines: input });
+      await this.event(client, b, 'dispatched', actorId, { lines: input });
       await notify(client, b.customer_id, 'rental_dispatched', {
         en: { title: 'Items on the way', body: 'Your rental items have left the vendor. Please keep someone at the venue to receive them.' },
         hi: { title: 'सामान रास्ते में है', body: 'आपका किराये का सामान निकल चुका है। वेन्यू पर किसी को लेने के लिए रखें।' },
       }, { bookingId: b.id }, 'customer');
-      await postBookingEvent(client, b, 'dispatched', vendorUserId);
+      await postBookingEvent(client, b, 'dispatched', actorId);
     });
   }
 
-  async deliver(vendorUserId: string, bookingId: string, input: LineQty[], body: StepBody) {
+  async deliver(actor: StepActor, bookingId: string, input: LineQty[], body: StepBody) {
+    const { vendorUserId, actorId } = actor;
     const byCode = await this.codes.check(vendorUserId, bookingId, 'delivery', body.customerCode);
     await this.db.tx(async (client) => {
       const b = await this.lock(client, bookingId, { vendorUserId });
@@ -206,14 +246,14 @@ export class FulfilmentService {
       }
       for (const l of await this.lines(client, b.id)) if (l.delivered_qty < l.qty) short.push(`${l.item_snapshot.name} ${l.delivered_qty}/${l.qty}`);
       await client.query(`UPDATE bookings SET fulfilment = 'delivered', updated_at = now() WHERE id = $1`, [b.id]);
-      await this.record(client, b, 'delivery', vendorUserId, body, { lines: input });
+      await this.record(client, b, 'delivery', actorId, body, { lines: input });
       if (byCode) await this.codes.consume(client, byCode, b.id, 'delivery');
-      await this.event(client, b, 'delivered', vendorUserId, { lines: input, short });
+      await this.event(client, b, 'delivered', actorId, { lines: input, short });
       await notify(client, b.customer_id, 'rental_delivered', {
         en: { title: 'Items delivered', body: short.length ? `Delivered, but fewer than booked: ${short.join(', ')}. Check and tell the vendor if anything is wrong.` : 'All items are at your venue. Please check them now and tell the vendor if anything is wrong.' },
         hi: { title: 'सामान पहुँच गया', body: short.length ? `सामान पहुँचा, पर बुक से कम: ${short.join(', ')}। जाँच लें और गड़बड़ी हो तो वेंडर को बताएँ।` : 'सारा सामान वेन्यू पर पहुँच गया। अभी जाँच लें और गड़बड़ी हो तो वेंडर को बताएँ।' },
       }, { bookingId: b.id }, 'customer');
-      await postBookingEvent(client, b, 'delivered', vendorUserId, { short });
+      await postBookingEvent(client, b, 'delivered', actorId, { short });
     });
   }
 
@@ -221,7 +261,8 @@ export class FulfilmentService {
    * Counts after pickup. Charges are worked out from the prices agreed in the booking (damage or
    * missing charge per unit); the vendor may only lower them. Nothing goes back to stock yet.
    */
-  async recordReturn(vendorUserId: string, bookingId: string, input: ReturnLine[], body: StepBody) {
+  async recordReturn(actor: StepActor, bookingId: string, input: ReturnLine[], body: StepBody) {
+    const { vendorUserId, actorId } = actor;
     const byCode = await this.codes.check(vendorUserId, bookingId, 'return', body.customerCode);
     await this.db.tx(async (client) => {
       const b = await this.lock(client, bookingId, { vendorUserId });
@@ -231,8 +272,19 @@ export class FulfilmentService {
       if (chosen.length !== lines.filter((l) => l.dispatched_qty > 0).length) {
         throw new AppError('VALIDATION', 'Count every item that was dispatched.', HttpStatus.BAD_REQUEST);
       }
-      // Answered charges from an earlier count of this return are replaced.
-      await client.query(`DELETE FROM booking_charges WHERE booking_id = $1 AND kind IN ('damage', 'missing') AND status IN ('proposed', 'disputed')`, [b.id]);
+      // Answered charges from an earlier count of this return are replaced — but **not** one a
+      // damage report raised. `damage_reports.charge_id` is ON DELETE SET NULL, so deleting it here
+      // would take the report's money away with nothing in the report's history saying so, and the
+      // report would then be free to ask for it again. A report's charge is the report's to waive.
+      await client.query(
+        `DELETE FROM booking_charges c
+          WHERE c.booking_id = $1 AND c.kind IN ('damage', 'missing') AND c.status IN ('proposed', 'disputed')
+            AND NOT EXISTS (SELECT 1 FROM damage_reports r WHERE r.charge_id = c.id)`,
+        [b.id],
+      );
+      // What the surviving report charges already ask for, by line. The count below bills only the
+      // headroom they leave, so a chair on a report and in the count is paid for once.
+      const already = await chargedOnLines(client, b.id);
       const deposit = await this.depositPaid(client, b.id);
       let charges = 0;
       for (const { line, input: i } of chosen) {
@@ -244,30 +296,39 @@ export class FulfilmentService {
           line.id, i.returned, i.damaged, i.missing, i.note?.trim() || null,
         ]);
         const listed = i.damaged * line.damage_paise + i.missing * (line.missing_paise || line.damage_paise);
-        if (i.chargePaise !== undefined && i.chargePaise > listed) {
-          throw new AppError('CHARGE_TOO_HIGH', `${line.item_snapshot.name}: at most ${rupees(listed)} by the agreed rates.`, HttpStatus.BAD_REQUEST, { lineId: line.id, maxPaise: listed });
+        // The ceiling is the line's, not this path's. Whatever a damage report is already asking
+        // for on this line comes off it first.
+        const claimed = already.get(line.id) ?? 0;
+        const ceiling = Math.max(0, listed - claimed);
+        if (i.chargePaise !== undefined && i.chargePaise > ceiling) {
+          throw new AppError('CHARGE_TOO_HIGH',
+            claimed > 0
+              ? `${line.item_snapshot.name}: at most ${rupees(ceiling)} — ${rupees(claimed)} of the ${rupees(listed)} agreed is already on a damage report.`
+              : `${line.item_snapshot.name}: at most ${rupees(listed)} by the agreed rates.`,
+            HttpStatus.BAD_REQUEST, { lineId: line.id, maxPaise: ceiling, listedPaise: listed, alreadyChargedPaise: claimed });
         }
-        const amount = i.chargePaise ?? listed;
+        const amount = i.chargePaise ?? ceiling;
         if (amount <= 0) continue;
         const parts = [i.damaged ? `${i.damaged} damaged × ${rupees(line.damage_paise)}` : '', i.missing ? `${i.missing} missing × ${rupees(line.missing_paise || line.damage_paise)}` : '']
           .filter(Boolean).join(', ');
+        const reduced = claimed > 0 ? ` (${rupees(claimed)} already on a damage report)` : amount < listed ? ` (reduced to ${rupees(amount)})` : '';
         await client.query(
-          `INSERT INTO booking_charges (booking_id, kind, description, qty, amount_paise, from_deposit, evidence_ids, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [b.id, i.missing ? 'missing' : 'damage', `${line.item_snapshot.name}: ${parts}${amount < listed ? ` (reduced to ${rupees(amount)})` : ''}`,
-            i.damaged + i.missing, amount, deposit > 0, this.checkPhotos(b.vendor_id, body.photos), vendorUserId],
+          `INSERT INTO booking_charges (booking_id, booking_line_id, kind, description, qty, amount_paise, from_deposit, evidence_ids, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [b.id, line.id, i.missing ? 'missing' : 'damage', `${line.item_snapshot.name}: ${parts}${reduced}`,
+            i.damaged + i.missing, amount, deposit > 0, this.checkPhotos(b.vendor_id, body.photos), actorId],
         );
         charges += amount;
       }
       await client.query(`UPDATE bookings SET fulfilment = 'return_pending', updated_at = now() WHERE id = $1`, [b.id]);
-      await this.record(client, b, 'return', vendorUserId, body, { lines: input });
+      await this.record(client, b, 'return', actorId, body, { lines: input });
       if (byCode) await this.codes.consume(client, byCode, b.id, 'return');
-      await this.event(client, b, 'returned', vendorUserId, { chargesPaise: charges });
+      await this.event(client, b, 'returned', actorId, { chargesPaise: charges });
       await notify(client, b.customer_id, 'rental_returned', {
         en: { title: 'Return counted', body: charges ? `The vendor reported damaged or missing items: ${rupees(charges)}. Open the booking to accept or dispute within ${CHARGE_REPLY_HOURS} hours.` : 'Everything came back fine. Thank you!' },
         hi: { title: 'वापसी की गिनती हुई', body: charges ? `वेंडर ने टूटा या गुम सामान बताया: ${rupees(charges)}। ${CHARGE_REPLY_HOURS} घंटे में बुकिंग खोलकर मानें या आपत्ति करें।` : 'सारा सामान ठीक वापस आ गया। धन्यवाद!' },
       }, { bookingId: b.id }, 'customer');
-      await postBookingEvent(client, b, 'returned', vendorUserId, { chargesPaise: charges });
+      await postBookingEvent(client, b, 'returned', actorId, { chargesPaise: charges });
     });
   }
 
@@ -284,22 +345,38 @@ export class FulfilmentService {
       if (!counted) throw bad('RETURN_NOT_COUNTED', 'Count the returned items first.');
       for (const l of lines) {
         if (l.verified_at) continue;
-        const items = await this.db.one<{ total_qty: number; repair_qty: number }>(client, 'SELECT total_qty, repair_qty FROM inventory_items WHERE id = $1 FOR UPDATE', [l.inventory_item_id]);
-        const moves: [string, number][] = [['return', l.returned_qty], ['damaged', l.damaged_qty], ['missing', l.missing_qty]];
-        for (const [kind, qty] of moves) {
+        const items = await this.db.one<{ total_qty: number; damaged_qty: number; maintenance_qty: number }>(
+          client,
+          'SELECT total_qty, damaged_qty, maintenance_qty FROM inventory_items WHERE id = $1 FOR UPDATE',
+          [l.inventory_item_id],
+        );
+        // Damaged units wait in the damaged bucket; missing ones are gone. Stock short of what went
+        // missing takes the shortfall out of the damaged bucket, so the two can never add up to more
+        // than exists. Nothing is counted as both.
+        const total = Math.max(0, items!.total_qty - l.missing_qty);
+        const damaged = Math.min(total - items!.maintenance_qty, items!.damaged_qty + l.damaged_qty);
+        // Each row says what the bucket was and what it became. `return` moves no bucket — the units
+        // come back to the pool when the booking's hold is released, a few lines below.
+        const moves: [string, 'total' | 'damaged' | null, number, number][] = [
+          ['return', null, 0, l.returned_qty],
+          ['damaged', 'damaged', items!.damaged_qty, damaged],
+          ['missing', 'total', items!.total_qty, total],
+        ];
+        for (const [kind, bucket, prev, next] of moves) {
+          // For a bucket row the quantity *is* the difference it made, so the two can never disagree
+          // (the ledger's own CHECK refuses a row where they do).
+          const qty = Math.abs(next - prev);
           if (qty > 0) {
-            await client.query(`INSERT INTO inventory_movements (inventory_item_id, booking_id, kind, qty, actor_id) VALUES ($1, $2, $3, $4, $5)`, [
-              l.inventory_item_id, b.id, kind, qty, vendorUserId,
-            ]);
+            await client.query(
+              `INSERT INTO inventory_movements (inventory_item_id, booking_id, kind, qty, bucket, prev_qty, new_qty, actor_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+              [l.inventory_item_id, b.id, kind, qty, bucket, bucket ? prev : null, bucket ? next : null, vendorUserId],
+            );
           }
         }
-        // Damaged units wait in repair; missing ones are gone (and come out of repair first if stock is short).
-        const total = Math.max(0, items!.total_qty - l.missing_qty);
-        const repair = Math.min(total, items!.repair_qty + l.damaged_qty);
-        await client.query('UPDATE inventory_items SET total_qty = $2, repair_qty = $3, updated_at = now() WHERE id = $1', [l.inventory_item_id, total, repair]);
+        await client.query('UPDATE inventory_items SET total_qty = $2, damaged_qty = $3, updated_at = now() WHERE id = $1', [l.inventory_item_id, total, damaged]);
         await client.query('UPDATE booking_lines SET verified_at = now() WHERE id = $1', [l.id]);
       }
-      await client.query(`UPDATE capacity_holds SET status = 'released', until_returned = false WHERE booking_id = $1 AND status IN ('hold', 'active')`, [b.id]);
+      await client.query(`UPDATE capacity_holds SET status = 'released', released_at = now(), until_returned = false WHERE booking_id = $1 AND status IN ('hold', 'active')`, [b.id]);
       await client.query(`UPDATE reservations SET status = 'released' WHERE booking_id = $1 AND status IN ('hold', 'active')`, [b.id]);
       await client.query(`UPDATE bookings SET fulfilment = 'closed', actual_end_at = now(), updated_at = now() WHERE id = $1`, [b.id]);
       await this.event(client, b, 'return_verified', vendorUserId);
@@ -357,9 +434,8 @@ export class FulfilmentService {
         `UPDATE booking_charges SET status = $2, amount_paise = CASE WHEN $3 > 0 THEN $3 ELSE amount_paise END, decided_by = $4, decision_note = $5 WHERE id = $1`,
         [chargeId, amountPaise > 0 ? 'resolved' : 'waived', amountPaise, adminId, note],
       );
-      await client.query(
-        `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, 'booking.charge_resolve', 'booking', $2, $3, $4)`,
-        [adminId, bookingId, { chargeId, amountPaise: c.amount_paise, status: c.status }, { amountPaise, note }],
+      await writeAudit(client,
+        adminId, 'booking.charge_resolve', 'booking', bookingId, { chargeId, amountPaise: c.amount_paise, status: c.status }, { amountPaise, note },
       );
     });
     await this.settle(bookingId);

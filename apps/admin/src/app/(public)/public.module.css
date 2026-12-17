@@ -9,7 +9,7 @@
 .brand {
   color: #fff;
   font-family: var(--font-display), Georgia, serif;
-  font-size: 1.5rem;
+  font-size: var(--text-xxl);
   font-weight: 700;
 }
 .article {

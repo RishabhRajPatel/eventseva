@@ -2,7 +2,7 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { formatDateTime, formatPhone, rupees } from '@eventseva/app-shared';
 import { ActionDialog } from '@/components/dialogs';
 import { MediaActions } from '@/components/MediaActions';
@@ -13,7 +13,10 @@ import { useApiQuery } from '@/hooks/useApiQuery';
 import { api } from '@/lib/api';
 import type { AdminVendor } from '@/lib/admin-types';
 import type { EngineService, ServiceConfigChange } from '@eventseva/app-shared';
-import { historyLabel, humanize, MEDIA_STATUS, UNIT_LABELS, VENDOR_STATUS, vendorDecisions, type VendorDecision } from '@/lib/labels';
+import {
+  historyLabel, humanize, MEDIA_STATUS, UNIT_LABELS, VENDOR_STATUS, vendorDecisionNeedsReason, vendorDecisionPath, vendorDecisions,
+  type VendorDecision,
+} from '@/lib/labels';
 import { can } from '@/lib/roles';
 import { REASON_LIMITS } from '@/lib/validate';
 import { VendorDocuments } from './VendorDocuments';
@@ -343,11 +346,76 @@ function Services({ vendor: v }: { vendor: AdminVendor }) {
   );
 }
 
-const DECISION_COPY: Record<VendorDecision, { button: string; title: string; confirm: string; busy: string; done: string }> = {
-  approve: { button: 'Approve, make profile live', title: 'Approve this vendor?', confirm: 'Approve vendor', busy: 'Approving…', done: 'Vendor approved. The profile is live.' },
-  hold: { button: 'Put on hold', title: 'Put this vendor on hold?', confirm: 'Put vendor on hold', busy: 'Holding…', done: 'Vendor put on hold.' },
-  reject: { button: 'Reject', title: 'Reject this vendor?', confirm: 'Reject vendor', busy: 'Rejecting…', done: 'Vendor rejected. They can fix and resubmit.' },
+interface DecisionCopy {
+  button: string;
+  title: string;
+  confirm: string;
+  busy: string;
+  done: string;
+  description: (name: string) => ReactNode;
+}
+
+const DECISION_COPY: Record<VendorDecision, DecisionCopy> = {
+  approve: {
+    button: 'Approve, make profile live', title: 'Approve this vendor?', confirm: 'Approve vendor', busy: 'Approving…',
+    done: 'Vendor approved. The profile is live.',
+    description: (name) => (
+      <p>
+        <b>{name}</b> becomes visible to customers and can receive bookings.
+      </p>
+    ),
+  },
+  reactivate: {
+    button: 'Put back live', title: 'Put this vendor back live?', confirm: 'Reactivate vendor', busy: 'Reactivating…',
+    done: 'Vendor is live again.',
+    description: (name) => (
+      <p>
+        <b>{name}</b> becomes visible to customers again and can take new bookings.
+      </p>
+    ),
+  },
+  request_info: {
+    button: 'Ask for more information', title: 'Ask this vendor for more?', confirm: 'Send the request', busy: 'Sending…',
+    done: 'Asked. The vendor can edit and resubmit.',
+    description: (name) => (
+      <p>
+        <b>{name}</b> goes back to editing — this is <b>not</b> a rejection. Say exactly what is missing; they see it in the
+        Partner app and can resubmit.
+      </p>
+    ),
+  },
+  hold: {
+    button: 'Put on hold', title: 'Put this vendor on hold?', confirm: 'Put vendor on hold', busy: 'Holding…',
+    done: 'Vendor put on hold.',
+    description: (name) => (
+      <p>
+        <b>{name}</b> is hidden from customers until approved again. Requests waiting for a reply or for payment are closed
+        and those customers are told. Confirmed bookings stay.
+      </p>
+    ),
+  },
+  suspend: {
+    button: 'Suspend', title: 'Suspend this vendor?', confirm: 'Suspend vendor', busy: 'Suspending…', done: 'Vendor suspended.',
+    description: (name) => (
+      <p>
+        <b>{name}</b> is taken off the platform. Requests waiting for a reply or for payment are closed and those customers
+        are told. Confirmed bookings stay, and the vendor must still honour them.
+      </p>
+    ),
+  },
+  reject: {
+    button: 'Reject', title: 'Reject this vendor?', confirm: 'Reject vendor', busy: 'Rejecting…',
+    done: 'Vendor rejected. They can fix and resubmit.',
+    description: (name) => (
+      <p>
+        <b>{name}</b> goes back to editing. Say clearly what to fix.
+      </p>
+    ),
+  },
 };
+
+/** The two that put a vendor live. Everything else is a refusal, a pause or a request. */
+const POSITIVE: VendorDecision[] = ['approve', 'reactivate'];
 
 function Decision({ vendor: v, onDone }: { vendor: AdminVendor; onDone: () => void }) {
   const [open, setOpen] = useState<VendorDecision | null>(null);
@@ -364,16 +432,29 @@ function Decision({ vendor: v, onDone }: { vendor: AdminVendor; onDone: () => vo
         </p>
       ) : (
         <div className="stack-sm">
-          {decisions.includes('approve') ? (
-            <button type="button" className="btn btn-primary" onClick={() => setOpen('approve')}>
-              {DECISION_COPY.approve.button}
-            </button>
+          {decisions
+            .filter((d) => POSITIVE.includes(d))
+            .map((d) => (
+              <button key={d} type="button" className="btn btn-primary" onClick={() => setOpen(d)}>
+                {DECISION_COPY[d].button}
+              </button>
+            ))}
+          {/*
+            Asking for more is not a refusal, so it does not sit with the red buttons — a verifier
+            reaching for Reject when they only need one more document is the mistake this prevents.
+          */}
+          {decisions.includes('request_info') ? (
+            <div className="btn-row" style={{ marginTop: decisions.some((d) => POSITIVE.includes(d)) ? '0.75rem' : 0 }}>
+              <button type="button" className="btn" onClick={() => setOpen('request_info')}>
+                {DECISION_COPY.request_info.button}
+              </button>
+            </div>
           ) : null}
-          {/* Destructive choices sit apart from Approve. */}
-          {decisions.some((d) => d !== 'approve') ? (
-            <div className="btn-row" style={{ marginTop: decisions.includes('approve') ? '0.75rem' : 0 }}>
+          {/* Destructive choices sit apart from everything else. */}
+          {decisions.some((d) => !POSITIVE.includes(d) && d !== 'request_info') ? (
+            <div className="btn-row" style={{ marginTop: '0.75rem' }}>
               {decisions
-                .filter((d) => d !== 'approve')
+                .filter((d) => !POSITIVE.includes(d) && d !== 'request_info')
                 .map((d) => (
                   <button key={d} type="button" className="btn btn-danger-outline" onClick={() => setOpen(d)}>
                     {DECISION_COPY[d].button}
@@ -389,31 +470,23 @@ function Decision({ vendor: v, onDone }: { vendor: AdminVendor; onDone: () => vo
       {open ? (
         <ActionDialog
           title={DECISION_COPY[open].title}
-          description={
-            open === 'approve' ? (
-              <p>
-                <b>{v.businessName}</b> becomes visible to customers and can receive bookings.
-              </p>
-            ) : open === 'hold' ? (
-              <p>
-                <b>{v.businessName}</b> is hidden from customers until approved again. Requests waiting for a reply or for
-                payment are closed and those customers are told. Confirmed bookings stay.
-              </p>
-            ) : (
-              <p>
-                <b>{v.businessName}</b> goes back to editing. Say clearly what to fix.
-              </p>
-            )
-          }
+          description={DECISION_COPY[open].description(v.businessName)}
           confirmLabel={DECISION_COPY[open].confirm}
           busyLabel={DECISION_COPY[open].busy}
-          tone={open === 'approve' ? 'primary' : 'danger'}
+          tone={POSITIVE.includes(open) || open === 'request_info' ? 'primary' : 'danger'}
           input={
-            open === 'approve'
-              ? undefined
-              : { label: 'Reason (shown to the vendor)', limits: REASON_LIMITS.vendor, presets: VENDOR_REJECT_PRESETS, multiline: true }
+            vendorDecisionNeedsReason(open)
+              ? {
+                  label: open === 'request_info' ? 'What do you need? (shown to the vendor)' : 'Reason (shown to the vendor)',
+                  limits: REASON_LIMITS.vendor,
+                  presets: VENDOR_REJECT_PRESETS,
+                  multiline: true,
+                }
+              : undefined
           }
-          onConfirm={(reason) => api.post(`/v1/admin/vendors/${v.id}/${open}`, open === 'approve' ? {} : { reason })}
+          onConfirm={(reason) =>
+            api.post(`/v1/admin/vendors/${v.id}/${vendorDecisionPath(open)}`, vendorDecisionNeedsReason(open) ? { reason } : {})
+          }
           successMessage={(result) => closedBookingsMessage(DECISION_COPY[open].done, result)}
           onClose={() => setOpen(null)}
           onDone={onDone}

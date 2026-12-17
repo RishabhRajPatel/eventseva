@@ -13,6 +13,7 @@ import { decrypt } from '../common/crypto';
 import { BANK_COLUMNS } from '../partner/partner-home.controller';
 import { Admin, AdminContext, AdminGuard, AdminRoles } from './admin-auth';
 import { StepUp } from './admin-2fa';
+import { writeAudit } from './audit';
 
 const PAGE_SIZE = 20;
 
@@ -59,12 +60,8 @@ class ComplaintUpdateDto {
 const page = (q: PageQuery) => q.page ?? 1;
 const paged = <T>(rows: T[], p: number) => ({ items: rows.slice(0, PAGE_SIZE), page: p, hasMore: rows.length > PAGE_SIZE });
 
-async function audit(q: Queryable, adminId: string, action: string, targetType: string, targetId: string, before: object | null, after: object | null) {
-  await q.query(
-    `INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, before, after) VALUES ($1, $2, $3, $4, $5, $6)`,
-    [adminId, action, targetType, targetId, before, after],
-  );
-}
+const audit = (q: Queryable, adminId: string, action: string, targetType: string, targetId: string, before: object | null, after: object | null) =>
+  writeAudit(q, adminId, action, targetType, targetId, before, after);
 
 /** Admin panel pages beyond vendor approval: dashboard, bookings, payouts, complaints, users, moderation. */
 @UseGuards(AdminGuard)
@@ -108,7 +105,14 @@ export class AdminOpsController {
            WHERE status = 'paid' AND to_char(paid_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') = $1) AS "monthFeaturedPaise",
          (SELECT count(*)::int FROM vendors WHERE featured_until > now()) AS "featuredVendors",
          (SELECT count(*)::int FROM otp_requests WHERE sms_sent AND created_at > now() - interval '24 hours') AS "smsLast24h",
-         (SELECT count(*)::int FROM system_alerts WHERE resolved_at IS NULL) AS "openAlerts"`,
+         (SELECT count(*)::int FROM system_alerts WHERE resolved_at IS NULL) AS "openAlerts",
+         -- Phase H. Counts only: a number of open investigations is not personal data, and every
+         -- admin needs to know whether the queue is empty. Who is in it is behind the risk routes,
+         -- which check a role.
+         (SELECT count(*)::int FROM risk_cases WHERE closed_at IS NULL) AS "openRiskCases",
+         (SELECT count(*)::int FROM risk_cases WHERE closed_at IS NULL AND band = 'high') AS "highRiskCases",
+         (SELECT count(*)::int FROM risk_signals WHERE created_at > now() - interval '24 hours') AS "riskSignals24h",
+         (SELECT count(*)::int FROM broadcasts WHERE status = 'scheduled') AS "scheduledBroadcasts"`,
       [month],
     );
     const byStatus = await this.db.query(
@@ -120,6 +124,16 @@ export class AdminOpsController {
               (SELECT count(*)::int FROM bookings b WHERE (b.created_at AT TIME ZONE 'Asia/Kolkata')::date = d) AS bookings
          FROM generate_series($1::date - 13, $1::date, interval '1 day') d ORDER BY d`,
       [today],
+    );
+    // Phase H, Module 8 — city-wise analysis on the overview, on the event's city (the same basis
+    // the revenue dashboard uses, so the two agree).
+    const topCities = await this.db.query(
+      `SELECT ci.id, ci.name, count(*)::int AS bookings,
+              COALESCE(sum(b.amount_paise), 0)::bigint::text AS "grossPaise"
+         FROM bookings b JOIN events e ON e.id = b.event_id JOIN cities ci ON ci.id = e.city_id
+        WHERE b.status IN ('confirmed', 'completed') AND to_char(b.day, 'YYYY-MM') = $1
+        GROUP BY ci.id, ci.name ORDER BY bookings DESC LIMIT 5`,
+      [month],
     );
     const topCategories = await this.db.query(
       `SELECT c.slug, c.name_en AS name, count(*)::int AS bookings
@@ -142,14 +156,63 @@ export class AdminOpsController {
       bookingsByStatus: Object.fromEntries(byStatus.rows.map((r) => [r.status, r.n])),
       last14Days: daily.rows,
       topCategories: topCategories.rows,
+      topCities: topCities.rows.map((r) => ({ ...r, grossPaise: Number(r.grossPaise) })),
     };
+  }
+
+  /**
+   * Phase H, Module 8 — what the team has been doing, newest first.
+   *
+   * `super` only, and that is not an oversight. The full audit log is already restricted to
+   * `super` (`GET /v1/admin/audit`), so putting a live feed of the same rows on a dashboard every
+   * admin can open would quietly undo that restriction — the kind of leak that happens because a
+   * widget looked harmless rather than because anybody decided it.
+   */
+  @AdminRoles('super')
+  @Get('dashboard/activity')
+  async activity() {
+    const { rows } = await this.db.query(
+      `SELECT l.id, l.action, l.target_type AS "targetType", l.target_id AS "targetId",
+              l.request_id AS "requestId", l.created_at AS "createdAt", a.email AS "adminEmail", a.role AS "adminRole"
+         FROM admin_audit_log l JOIN admin_users a ON a.id = l.admin_id
+        ORDER BY l.id DESC LIMIT 20`,
+    );
+    return { items: rows };
+  }
+
+  /**
+   * Rentals and vehicles that should already be back, latest first. Until one is closed its stock
+   * cannot be re-let and the customer's deposit stays held, so support chases these by hand.
+   *
+   * Support and finance only: the rows carry the customer's name and phone number, and chasing a
+   * late return is their job, not a verifier's. The panel has always shown the page to just these
+   * two (`apps/admin/src/lib/roles.ts`) — this route carried no `@AdminRoles` at all, so until now
+   * that was a decision the menu made and the server did not.
+   */
+  @AdminRoles('support', 'finance')
+  @Get('overdue-returns')
+  async overdueReturns() {
+    const { rows } = await this.db.query(
+      `SELECT b.id, b.booking_type AS "bookingType", b.fulfilment, b.return_due_at AS "returnDueAt",
+              b.deposit_paise AS "depositPaise", b.overdue_reminded_at AS "remindedAt",
+              -- Whole days, counted the same way the reminder counts them, and never 0: a booking
+              -- in this list is already late, so "0 days late" would read as a mistake.
+              GREATEST(1, floor(EXTRACT(epoch FROM now() - b.return_due_at) / 86400)::int) AS "daysLate",
+              v.id AS "vendorId", v.business_name AS "vendorName",
+              cu.name AS "customerName", cu.phone AS "customerPhone"
+         FROM bookings b JOIN vendors v ON v.id = b.vendor_id JOIN users cu ON cu.id = b.customer_id
+        WHERE b.booking_type IN ('rental', 'transport') AND b.status = 'confirmed'
+          AND b.fulfilment <> 'closed' AND b.return_due_at < now()
+        ORDER BY b.return_due_at LIMIT 200`,
+    );
+    return { items: rows, heldPaise: rows.reduce((s: number, r: { depositPaise: number }) => s + r.depositPaise, 0) };
   }
 
   /** Problems the system raised (SMS budget …), newest first; open ones first. */
   @Get('alerts')
   async alerts() {
     const { rows } = await this.db.query(
-      `SELECT al.id::int, al.kind, al.message, al.data, al.created_at AS "createdAt", al.resolved_at AS "resolvedAt", a.email AS "resolvedBy"
+      `SELECT al.id, al.kind, al.message, al.data, al.created_at AS "createdAt", al.resolved_at AS "resolvedAt", a.email AS "resolvedBy"
          FROM system_alerts al LEFT JOIN admin_users a ON a.id = al.resolved_by
         ORDER BY (al.resolved_at IS NULL) DESC, al.id DESC LIMIT 50`,
     );
@@ -162,7 +225,7 @@ export class AdminOpsController {
   async resolveAlert(@Admin() admin: AdminContext, @Param('id', ParseIntPipe) id: number) {
     const row = await this.db.one(
       this.db,
-      `UPDATE system_alerts SET resolved_at = now(), resolved_by = $2 WHERE id = $1 AND resolved_at IS NULL RETURNING id::int`,
+      `UPDATE system_alerts SET resolved_at = now(), resolved_by = $2 WHERE id = $1 AND resolved_at IS NULL RETURNING id`,
       [id, admin.adminId],
     );
     if (!row) throw new AppError('NOT_FOUND', 'Alert not found or already resolved.', HttpStatus.NOT_FOUND);

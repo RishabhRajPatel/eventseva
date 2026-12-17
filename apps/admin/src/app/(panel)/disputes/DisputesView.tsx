@@ -12,6 +12,7 @@ import { chargeKind, DECISION_NOTE, decisionErrors, type DisputedCharge, type Di
 import { shortId } from '@/lib/labels';
 import { rupeesToPaise } from '@/lib/money';
 import { can, canView } from '@/lib/roles';
+import { DisputeCases } from './DisputeCases';
 
 const colsFor = (manage: boolean): Col[] => [
   { label: 'Booking' },
@@ -45,6 +46,15 @@ export function DisputesView() {
         <RefreshingHint show={state.refreshing} />
       </PageHead>
 
+      {/*
+        Two lists, and they are not the same thing. Above: a case file per argument, with a history
+        and a decision that is recorded and told to both sides. Below: the charges a customer
+        pressed "I do not agree" on, which is where the *money* is settled. Phase G added the first
+        and left the second exactly as it was, so a decision and a payment can never disagree.
+      */}
+      <DisputeCases />
+
+      <h2>Disputed charges</h2>
       <div className="note">
         <span>
           <b>The deposit stays on hold until every charge is decided.</b> Look at the vendor’s return photos and counts, then keep the charge, lower
