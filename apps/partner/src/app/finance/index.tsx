@@ -294,6 +294,15 @@ function Report({ s }: { s: FinanceSummary }) {
         </Txt>
       </Card>
 
+      <Card onPress={() => router.push('/finance/recurring')} testID="open-recurring" style={styles.link}>
+        <Txt variant="bold" size="md">
+          {t('finance.openRecurring')}
+        </Txt>
+        <Txt size="md" color={c.textMuted}>
+          ›
+        </Txt>
+      </Card>
+
       {/* The earnings page and this one agree; the analytics page deliberately does not. Saying so
           stops the vendor wondering which of their own screens is wrong. */}
       <Notice icon="clock">{t('finance.basis')}</Notice>

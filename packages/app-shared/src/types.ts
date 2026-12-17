@@ -1639,6 +1639,37 @@ export interface VendorExpensePage {
   pageSize: number;
 }
 
+/**
+ * A cost that comes round every month — the godown rent, the loan instalment.
+ *
+ * This is the *instruction*, not the money: on its day the server writes an ordinary
+ * `VendorExpense` from it, and nothing downstream can tell that row from a typed one. Changing a
+ * schedule changes what happens next; the months it has already written are expenses of their own.
+ */
+export interface VendorRecurringExpense {
+  id: string;
+  category: ExpenseCategory;
+  amountPaise: number;
+  /** Clamped to a short month by the server: the 31st falls on the 28th in February. */
+  dayOfMonth: number;
+  payee: string | null;
+  note: string | null;
+  paymentMethod: PaymentMethod;
+  startsOn: string;
+  /** `null` is "until the vendor says stop". */
+  endsOn: string | null;
+  isActive: boolean;
+  /**
+   * How many months it has written so far, and the last one. Counted by the list only: creating or
+   * changing a schedule answers with the row itself, and a row that has just been written has
+   * nothing to count.
+   */
+  writtenCount?: number;
+  lastWrittenOn?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** One row of the daily / weekly / monthly series, on whichever grain asked for it. */
 export interface FinancePeriod {
   bookings: number;

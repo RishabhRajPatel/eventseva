@@ -8,7 +8,7 @@
 import { useMutation, useQuery, type QueryClient } from '@tanstack/react-query';
 import type {
   BookingProfit, ExpenseCategory, FinanceReceivables, FinanceReconciliation, FinanceSummary, FinanceTransactionPage,
-  PaymentMethod, TransactionKind, VendorExpense, VendorExpensePage,
+  PaymentMethod, TransactionKind, VendorExpense, VendorExpensePage, VendorRecurringExpense,
 } from '@eventseva/app-shared';
 import { api } from './api';
 import { STALE } from './queries';
@@ -35,6 +35,7 @@ export const financeKeys = {
     ['finance', 'transactions', from, to, kind, page] as const,
   expenses: (from: string, to: string, category: string, page: number) =>
     ['finance', 'expenses', from, to, category, page] as const,
+  recurring: ['finance', 'recurring'] as const,
   bookingProfit: (bookingId: string) => ['finance', 'booking-profit', bookingId] as const,
 };
 
@@ -139,6 +140,52 @@ export function useSaveExpense(id?: string) {
 
 export function useDeleteExpense() {
   return useMutation({ mutationFn: (id: string) => api.delete<void>(`/v1/partner/finance/expenses/${id}`) });
+}
+
+// ----------------------------------------------------------------- repeating costs
+
+/**
+ * The standing costs: ₹8,000 of rent on the 5th, typed once instead of twelve times.
+ *
+ * A schedule is an instruction, not an expense. The server writes an ordinary expense row from it
+ * on its day, so everything else on these screens — the book, the P&L, the export — reads those
+ * rows and never this list.
+ */
+export function useRecurring() {
+  return useQuery({
+    queryKey: financeKeys.recurring,
+    queryFn: () => api.get<{ items: VendorRecurringExpense[] }>('/v1/partner/finance/recurring'),
+    staleTime: STALE.list,
+  });
+}
+
+export interface RecurringDraft {
+  category: ExpenseCategory;
+  amountPaise: number;
+  dayOfMonth: number;
+  startsOn: string;
+  endsOn?: string | null;
+  payee?: string;
+  note?: string;
+  paymentMethod?: PaymentMethod;
+}
+
+export function useSaveRecurring(id?: string) {
+  return useMutation({
+    mutationFn: (body: Partial<RecurringDraft>) =>
+      id
+        ? api.patch<VendorRecurringExpense>(`/v1/partner/finance/recurring/${id}`, body)
+        : api.post<VendorRecurringExpense>('/v1/partner/finance/recurring', body),
+  });
+}
+
+/**
+ * Stops one. Deliberately not a delete, and the server agrees: the months it has already written
+ * stay in the book as ordinary expenses, and the schedule stays as the explanation of what they
+ * were.
+ */
+export function useStopRecurring() {
+  return useMutation({ mutationFn: (id: string) => api.delete<VendorRecurringExpense>(`/v1/partner/finance/recurring/${id}`) });
 }
 
 /**

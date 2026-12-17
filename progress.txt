@@ -339,3 +339,55 @@ STILL OPEN, unchanged by any of this: no APK has been rebuilt since Phase C (the
     APKs on disk date from 19 and 20 November), the panel has still never been opened in a
     browser against a real server, and scheduled announcements are still stored and never
     dispatched.
+
+
+2026-12-17 — THE REPEATING COSTS, WIRED UP
+------------------------------------------
+Phase F's recurring expenses went in on 16 December and could never have run. Neither
+`RecurringExpensesController` nor `RecurringExpensesService` was named in a module, so every
+route under /v1/partner/finance/recurring answered 404 on a running server, and nothing at all
+called `writeDue`, so no schedule would ever have written a rent. The same shape as Phase E's
+escalation queue: a service with tests, a controller, and no line in app.module.ts. Nothing
+failed, because no test had called the routes over HTTP.
+
+  * Controller and service registered in app.module.ts.
+  * The sweep runs it. `writeDue` is a step in BookingsService.sweep — the app's only scheduler
+    — beside the scheduled announcements and the view pruning, and the run reports `recurring`
+    in its counts. Nothing is written ahead of its day; a month already written is refused by
+    the unique index rather than by a check in the service, so sixty sweeps a day still leave
+    one January rent.
+  * Nine tests in finance.spec.ts, every one over HTTP: the routes answer at all (removing the
+    module line turns this one red with a 404, which is the test the feature never had); one
+    sweep turns a schedule into an ordinary expense with its history row; two concurrent sweeps
+    write it once; the 28th is not written on the 10th; a schedule that has not started writes
+    nothing; a change does not reach the months already written; another vendor's schedule is
+    the same 404 as one that was never real.
+  * TWO 500s THAT ONLY THE WIRING MADE REACHABLE, both fixed in recurring.service.ts. A PATCH
+    naming `endsOn` and not `startsOn` was compared against nothing — `check` can only compare
+    two fields the patch both carries — so an end before the start reached the table's CHECK and
+    came back as a 500 for what is a typo. It is now read under the row's lock and answered as
+    a 400. And stopping a schedule that starts next month set `ends_on` to today, which the same
+    CHECK refused; it now ends where it was going to begin.
+  * database/schema.sql and tables.md regenerated: migration 20261216000002 had never reached
+    them, and it had never been applied to the local dev database either.
+
+THE PARTNER APP'S SCREENS, the same day. The routes were reachable and nobody could reach them:
+    a vendor cannot call an API. Two screens under app/finance/recurring/ — a list of what
+    repeats, and a form to set one up or change it — reached from the expense book's header and
+    from the P&L page.
+
+  * The day of the month is one of thirty-one, so it is TAPPED, never typed, and the 31st says
+    what a short month does to it before it is saved rather than after. "From this month" and
+    "from next month" are the two starts a vendor actually means; the box stays underneath for
+    anything else.
+  * NOTHING ON THESE SCREENS WORKS OUT WHEN THE NEXT RENT LANDS. The clamping and the catch-up
+    are the server's arithmetic, and a phone that guessed at them would eventually disagree with
+    the book it is describing. The only arithmetic is rupees into paise, as on the expense form.
+  * Clearing the end box sends `endsOn: null` rather than leaving the field out, so a PATCH
+    cannot quietly keep an end date the vendor has just removed.
+  * Stopping is offered once and never on a schedule already stopped — which would be asking for
+    a 404 — and the dialog says what stopping does NOT do: the months already in the book stay.
+  * 11 tests in the Partner app's finance suite. Partner 265/265, four tsc --noEmit exit 0.
+
+STILL MISSING: bulk commission (17 December) is in the state recurring expenses was in this
+    morning on the admin side — backend and tests, no panel screen.

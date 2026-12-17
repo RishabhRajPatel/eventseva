@@ -7,7 +7,7 @@ import { formatDay, rupees, todayIst, type ExpenseCategory, type VendorExpense }
 import { EXPENSE_CATEGORIES, useExpenses } from '../../lib/finance';
 import { c, radius, space } from '../../lib/theme';
 import { useLang } from '../../hooks/useLang';
-import { Button } from '../../components/Button';
+import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ChoiceChip, Pill } from '../../components/Chip';
 import { Screen } from '../../components/Screen';
@@ -37,6 +37,9 @@ export default function ExpenseBookScreen() {
       scroll={false}
       title={t('finance.expenses.title')}
       testID="expense-book"
+      // The costs that write themselves live next door, because a vendor looking at a book with
+      // last month's rent typed into it by hand is exactly who needs to know they need not.
+      right={<LinkButton testID="open-recurring" label={t('finance.recurring.short')} onPress={() => router.push('/finance/recurring')} />}
       footer={<Button testID="add-expense" icon="plus" label={t('finance.expenses.add')} onPress={() => router.push('/finance/expense')} />}
     >
       <View style={styles.filters}>

@@ -15,7 +15,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import {
   ApiError, todayIst,
   type FinancePeriod, type FinanceReceivables, type FinanceReconciliation, type FinanceSummary,
-  type FinanceTransactionPage, type VendorExpensePage,
+  type FinanceTransactionPage, type VendorExpensePage, type VendorRecurringExpense,
 } from '@eventseva/app-shared';
 import { api } from '../lib/api';
 import { paiseFromRupees, periodBars } from '../lib/finance';
@@ -23,6 +23,8 @@ import FinanceScreen from '../app/finance/index';
 import ExpenseBookScreen from '../app/finance/expenses';
 import ExpenseFormScreen from '../app/finance/expense';
 import ReceivablesScreen from '../app/finance/receivables';
+import RecurringScreen from '../app/finance/recurring/index';
+import RecurringFormScreen from '../app/finance/recurring/form';
 import TransactionsScreen from '../app/finance/transactions';
 import { renderScreen } from './render';
 import { expoRouterMock, router } from './routerMock';
@@ -745,5 +747,189 @@ describe('Money owed', () => {
     expect(await screen.findByText('No payouts on the way.')).toBeTruthy();
     expect(screen.getByText('Nothing left to collect.')).toBeTruthy();
     expect(screen.queryByTestId('commission-due')).toBeNull();
+  });
+});
+
+// --------------------------------------------------------------- repeating costs
+
+/**
+ * The schedule screens.
+ *
+ * The thing worth protecting here is the same one the server is built around: **a schedule is an
+ * instruction, not money.** Nothing on these screens adds a figure up, and nothing works out when
+ * the next rent will land — the clamping and the catch-up are the server's, and a phone that
+ * guessed at them would eventually disagree with the book it is describing.
+ */
+describe('Repeating costs', () => {
+  const schedules = (over: Partial<VendorRecurringExpense>[] = []): { items: VendorRecurringExpense[] } => ({
+    items: over.length
+      ? (over as VendorRecurringExpense[])
+      : [
+        {
+          id: 'r1', category: 'rent', amountPaise: 800_000, dayOfMonth: 5, payee: 'Godown, Rajrooppur', note: null,
+          paymentMethod: 'cash', startsOn: '2026-11-01', endsOn: null, isActive: true,
+          writtenCount: 2, lastWrittenOn: '2026-12-05', createdAt: '2026-11-01T06:00:00Z', updatedAt: '2026-11-01T06:00:00Z',
+        },
+        {
+          id: 'r2', category: 'utilities', amountPaise: 120_000, dayOfMonth: 18, payee: null, note: null,
+          paymentMethod: 'upi', startsOn: '2026-10-01', endsOn: '2026-11-30', isActive: false,
+          writtenCount: 0, lastWrittenOn: null, createdAt: '2026-10-01T06:00:00Z', updatedAt: '2026-11-30T06:00:00Z',
+        },
+      ],
+  });
+
+  const typed = async (testID: string, value: string) => {
+    fireEvent.changeText(screen.getByTestId(testID), value);
+    await waitFor(() => expect(screen.getByTestId(testID).props.value).toBe(value));
+  };
+  const picked = async (testID: string) => {
+    fireEvent.press(screen.getByTestId(testID));
+    await waitFor(() => undefined);
+  };
+
+  it('lists each cost with the day it falls on and what it has written so far', async () => {
+    mockApi({ '/v1/partner/finance/recurring': schedules() });
+    await renderScreen(<RecurringScreen />);
+
+    expect(await screen.findByTestId('recurring-r1')).toBeTruthy();
+    expect(screen.getByText('Rent · Godown, Rajrooppur')).toBeTruthy();
+    expect(screen.getByText(/Every month on day 5/)).toBeTruthy();
+    expect(screen.getByText('₹8,000')).toBeTruthy();
+    // What it has actually done — the question a schedule cannot answer by itself.
+    expect(screen.getByText(/2 so far/)).toBeTruthy();
+    expect(screen.getByText('Nothing written yet')).toBeTruthy();
+    // And one that was stopped says so instead of quietly looking live.
+    expect(screen.getByText('Stopped')).toBeTruthy();
+  });
+
+  it('an empty list says what this is for', async () => {
+    mockApi({ '/v1/partner/finance/recurring': { items: [] } });
+    await renderScreen(<RecurringScreen />);
+    expect(await screen.findByText('No repeating costs yet.')).toBeTruthy();
+    expect(screen.getByText(/Godown rent, a loan instalment/)).toBeTruthy();
+  });
+
+  it('opens the form for a new one and for an existing one', async () => {
+    mockApi({ '/v1/partner/finance/recurring': schedules() });
+    await renderScreen(<RecurringScreen />);
+
+    // The footer button is on screen before the list has arrived, so the row is waited for first.
+    const row = await screen.findByTestId('recurring-r1');
+    fireEvent.press(screen.getByTestId('add-recurring'));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/finance/recurring/form'));
+    fireEvent.press(row);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/finance/recurring/form?id=r1'));
+  });
+
+  it('is reachable from the expense book', async () => {
+    mockApi({ '/v1/partner/finance/expenses': book() });
+    await renderScreen(<ExpenseBookScreen />);
+    fireEvent.press(await screen.findByTestId('open-recurring'));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/finance/recurring'));
+  });
+
+  it('sends paise, the day tapped, and "no end" as an end that was cleared', async () => {
+    mockApi({ '/v1/partner/finance/recurring': { items: [] } });
+    post.mockResolvedValue(schedules().items[0]);
+    await renderScreen(<RecurringFormScreen />);
+
+    await screen.findByTestId('pick-category-rent');
+    await picked('pick-category-rent');
+    await typed('recurring-amount', '8,000');
+    await picked('pick-day-5');
+    await typed('recurring-payee', 'Godown, Rajrooppur');
+    fireEvent.press(screen.getByTestId('recurring-save'));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/v1/partner/finance/recurring', {
+        category: 'rent',
+        amountPaise: 800_000,
+        dayOfMonth: 5,
+        startsOn: `${day(0).slice(0, 8)}01`,
+        endsOn: null,
+        payee: 'Godown, Rajrooppur',
+        note: undefined,
+        paymentMethod: 'cash',
+      }),
+    );
+  });
+
+  it('says what a short month does to the 31st, and only when it matters', async () => {
+    mockApi({ '/v1/partner/finance/recurring': { items: [] } });
+    await renderScreen(<RecurringFormScreen />);
+
+    await screen.findByTestId('pick-day-1');
+    expect(screen.queryByTestId('short-month-note')).toBeNull();
+    await picked('pick-day-31');
+    expect(await screen.findByTestId('short-month-note')).toBeTruthy();
+    expect(screen.getByText(/the 31st is the 28th in February/)).toBeTruthy();
+  });
+
+  it('will not send a cost with no reason, no amount, or an end before its start', async () => {
+    mockApi({ '/v1/partner/finance/recurring': { items: [] } });
+    await renderScreen(<RecurringFormScreen />);
+
+    await screen.findByTestId('pick-category-rent');
+    fireEvent.press(screen.getByTestId('recurring-save'));
+    expect(await screen.findByTestId('category-error')).toBeTruthy();
+    expect(screen.getByText('Enter an amount in rupees')).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+
+    // A complete form, with an end in the month before it begins.
+    await picked('pick-category-rent');
+    await typed('recurring-amount', '8000');
+    await picked('pick-start-next');
+    await typed('recurring-ends', day(-40));
+    fireEvent.press(screen.getByTestId('recurring-save'));
+
+    expect(await screen.findByText('This is before it starts')).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('fills the form from the schedule being changed, and patches it', async () => {
+    params.mockReturnValue({ id: 'r1' });
+    mockApi({ '/v1/partner/finance/recurring': schedules() });
+    patch.mockResolvedValue({ ...schedules().items[0], amountPaise: 850_000 });
+    await renderScreen(<RecurringFormScreen />);
+
+    await waitFor(() => expect(screen.getByTestId('recurring-amount').props.value).toBe('8000'));
+    expect(screen.getByTestId('recurring-payee').props.value).toBe('Godown, Rajrooppur');
+    expect(screen.getByTestId('recurring-starts').props.value).toBe('2026-11-01');
+    // What it has already written is on the screen, not just in the list behind it.
+    expect(screen.getByTestId('recurring-written')).toBeTruthy();
+
+    await typed('recurring-amount', '8500');
+    fireEvent.press(screen.getByTestId('recurring-save'));
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith('/v1/partner/finance/recurring/r1', expect.objectContaining({ amountPaise: 850_000, dayOfMonth: 5 })),
+    );
+  });
+
+  it('stops one after saying what stopping does, and leaves the book alone', async () => {
+    params.mockReturnValue({ id: 'r1' });
+    mockApi({ '/v1/partner/finance/recurring': schedules() });
+    del.mockResolvedValue({ ...schedules().items[0], isActive: false });
+    await renderScreen(<RecurringFormScreen />);
+
+    fireEvent.press(await screen.findByTestId('recurring-stop'));
+    expect(await screen.findByText('Stop this repeating cost?')).toBeTruthy();
+    expect(await screen.findByText(/The months already in your book stay exactly as they are/)).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('confirm-yes'));
+    await waitFor(() => expect(del).toHaveBeenCalledWith('/v1/partner/finance/recurring/r1'));
+  });
+
+  it('offers nothing to stop on a new one, or on one already stopped', async () => {
+    mockApi({ '/v1/partner/finance/recurring': schedules() });
+    await renderScreen(<RecurringFormScreen />);
+    await screen.findByTestId('pick-category-rent');
+    expect(screen.queryByTestId('recurring-stop')).toBeNull();
+    screen.unmount();
+
+    params.mockReturnValue({ id: 'r2' });
+    await renderScreen(<RecurringFormScreen />);
+    await waitFor(() => expect(screen.getByTestId('recurring-amount').props.value).toBe('1200'));
+    expect(screen.queryByTestId('recurring-stop')).toBeNull();
+    expect(screen.getByTestId('recurring-stopped-note')).toBeTruthy();
   });
 });
