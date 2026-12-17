@@ -19,6 +19,7 @@ import { CashService } from './cash.service';
 import { SettingsService } from '../admin/settings.service';
 import { CommissionService } from '../commission/commission.service';
 import { BroadcastsService } from '../broadcasts/broadcasts.service';
+import { RecurringExpensesService } from '../finance/recurring.service';
 import { VendorViewsService } from '../analytics/vendor-views.service';
 import { daysBefore, refundPercentFrom } from '../engine/rules';
 import type { BookingTypeKey, CancellationPolicy, Need } from '../engine/types';
@@ -165,6 +166,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     private readonly vendorViews: VendorViewsService,
     private readonly commission: CommissionService,
     private readonly broadcasts: BroadcastsService,
+    private readonly recurring: RecurringExpensesService,
   ) {}
 
   onModuleInit() {
@@ -1023,7 +1025,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
    * row up again. Done separately, a booking could end up expired with its capacity still held and
    * nobody told, and nothing would ever retry it: the claim no longer matches.
    */
-  async sweep(now = new Date()): Promise<{ expired: number; completed: number; reminded: number; overdue: number; prunedViews: number; announced: number; tasks: number }> {
+  async sweep(now = new Date()): Promise<{ expired: number; completed: number; reminded: number; overdue: number; prunedViews: number; announced: number; tasks: number; recurring: number }> {
     // Every step runs whatever the one before it did, so a row the database keeps refusing cannot
     // hold up the payouts and reminders behind it. What failed is collected and thrown at the end.
     const failures: string[] = [];
@@ -1152,10 +1154,15 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     // Announcements whose time has come. Here for the same reason the view pruning is: this is the
     // app's only scheduler, not because an announcement has anything to do with a booking.
     const announced = await this.step(failures, 'scheduled-announcements', () => this.broadcasts.dispatchDue(now), 0);
+    // A vendor's standing costs — the rent, the loan instalment — on the day of the month they said.
+    // Here for the same reason as the two above: this is the app's only scheduler. Nothing is written
+    // ahead of its day, and a month already written is refused by the database rather than by a
+    // check here, so a sweep that runs sixty times a day still writes one January rent.
+    const recurring = await this.step(failures, 'recurring-expenses', () => this.recurring.writeDue(now), 0);
 
     // Each failure was already logged with its step; this makes the whole run count as failed.
     if (failures.length) throw new Error(`sweep: ${failures.length} step(s) failed — ${failures.join('; ')}`);
-    return { expired, completed, reminded, overdue, prunedViews, announced, tasks };
+    return { expired, completed, reminded, overdue, prunedViews, announced, tasks, recurring };
   }
 
   /**

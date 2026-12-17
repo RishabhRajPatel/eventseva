@@ -143,14 +143,35 @@ export class RecurringExpensesService {
     if (patch.isActive !== undefined) set('is_active', patch.isActive);
     if (!sets.length) throw bad('VALIDATION', 'Nothing to change.');
 
-    const row = await this.db.one(
-      this.db,
-      `UPDATE vendor_recurring_expenses SET ${sets.join(', ')}, updated_at = now()
-        WHERE id = $1 AND vendor_id = $2 RETURNING ${COLUMNS}`,
-      args,
-    );
-    if (!row) throw bad('NOT_FOUND', 'That repeating cost is not available.', undefined, HttpStatus.NOT_FOUND);
-    return row;
+    /**
+     * The period is checked against the row as it will stand, not against the patch alone.
+     *
+     * `check` can only compare two fields that are both in the patch, and a PATCH naming `endsOn`
+     * by itself is the ordinary way to stop a schedule in March. Against a start the patch never
+     * mentioned, that ends before it begins — and the only thing that noticed was the table's own
+     * CHECK, which arrives as a 500 for what is a correctable typo. Read under the row's lock so
+     * the start cannot move between the check and the write.
+     */
+    return this.db.tx(async (client) => {
+      const current = await this.db.one<{ startsOn: string }>(
+        client,
+        `SELECT to_char(starts_on, 'YYYY-MM-DD') AS "startsOn" FROM vendor_recurring_expenses
+          WHERE id = $1 AND vendor_id = $2 FOR UPDATE`,
+        [id, vendorId],
+      );
+      if (!current) throw bad('NOT_FOUND', 'That repeating cost is not available.', undefined, HttpStatus.NOT_FOUND);
+      const endsOn = patch.endsOn ?? null;
+      if (endsOn && endsOn < (patch.startsOn ?? current.startsOn)) {
+        throw bad('VALIDATION', 'The end must be on or after the start.', { field: 'endsOn' });
+      }
+
+      return this.db.one(
+        client,
+        `UPDATE vendor_recurring_expenses SET ${sets.join(', ')}, updated_at = now()
+          WHERE id = $1 AND vendor_id = $2 RETURNING ${COLUMNS}`,
+        args,
+      );
+    });
   }
 
   /**
@@ -164,7 +185,11 @@ export class RecurringExpensesService {
   async stop(vendorId: string, id: string) {
     const row = await this.db.one(
       this.db,
-      `UPDATE vendor_recurring_expenses SET is_active = false, ends_on = COALESCE(ends_on, $3::date), updated_at = now()
+      // `GREATEST`, because a schedule that starts next month can be stopped today: ending it on
+      // today's date would put the end before the start, which the table refuses — and a schedule
+      // called off before it ever ran ends where it was going to begin, having written nothing.
+      `UPDATE vendor_recurring_expenses
+          SET is_active = false, ends_on = COALESCE(ends_on, GREATEST(starts_on, $3::date)), updated_at = now()
         WHERE id = $1 AND vendor_id = $2 RETURNING ${COLUMNS}`,
       [id, vendorId, todayIst()],
     );

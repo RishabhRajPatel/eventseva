@@ -3394,6 +3394,7 @@ CREATE TABLE public.vendor_expenses (
     created_by uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    recurring_id uuid,
     CONSTRAINT vendor_expenses_amount_paise_check CHECK (((amount_paise > 0) AND (amount_paise <= 100000000))),
     CONSTRAINT vendor_expenses_category_check CHECK ((category = ANY (ARRAY['staff'::text, 'delivery'::text, 'transport'::text, 'fuel'::text, 'rent'::text, 'utilities'::text, 'purchase'::text, 'repair'::text, 'maintenance'::text, 'marketing'::text, 'food'::text, 'packaging'::text, 'tax'::text, 'other'::text]))),
     CONSTRAINT vendor_expenses_note_check CHECK (((note IS NULL) OR (length(note) <= 300))),
@@ -3425,6 +3426,52 @@ COMMENT ON COLUMN public.vendor_expenses.booking_id IS 'Optional job costing. Nu
 --
 
 COMMENT ON COLUMN public.vendor_expenses.receipt_photo_id IS 'Cloudinary public_id inside this vendor''s own folder; private to them';
+
+--
+-- Name: COLUMN vendor_expenses.recurring_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.vendor_expenses.recurring_id IS 'The schedule this row was written from, if any. NULL for a cost the vendor typed in themselves.';
+
+--
+-- Name: vendor_recurring_expenses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.vendor_recurring_expenses (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    vendor_id uuid NOT NULL,
+    category text NOT NULL,
+    amount_paise integer NOT NULL,
+    day_of_month integer NOT NULL,
+    payee text,
+    note text,
+    payment_method text DEFAULT 'cash'::text NOT NULL,
+    starts_on date NOT NULL,
+    ends_on date,
+    is_active boolean DEFAULT true NOT NULL,
+    created_by uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT vendor_recurring_expenses_amount_paise_check CHECK (((amount_paise > 0) AND (amount_paise <= 100000000))),
+    CONSTRAINT vendor_recurring_expenses_category_check CHECK ((category = ANY (ARRAY['staff'::text, 'delivery'::text, 'transport'::text, 'fuel'::text, 'rent'::text, 'utilities'::text, 'purchase'::text, 'repair'::text, 'maintenance'::text, 'marketing'::text, 'food'::text, 'packaging'::text, 'tax'::text, 'other'::text]))),
+    CONSTRAINT vendor_recurring_expenses_day_of_month_check CHECK (((day_of_month >= 1) AND (day_of_month <= 31))),
+    CONSTRAINT vendor_recurring_expenses_note_check CHECK (((note IS NULL) OR (length(note) <= 300))),
+    CONSTRAINT vendor_recurring_expenses_payee_check CHECK (((payee IS NULL) OR ((length(btrim(payee)) >= 1) AND (length(btrim(payee)) <= 120)))),
+    CONSTRAINT vendor_recurring_expenses_payment_method_check CHECK ((payment_method = ANY (ARRAY['cash'::text, 'upi'::text, 'bank'::text, 'card'::text, 'other'::text]))),
+    CONSTRAINT vendor_recurring_expenses_period CHECK (((ends_on IS NULL) OR (ends_on >= starts_on)))
+);
+
+--
+-- Name: TABLE vendor_recurring_expenses; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.vendor_recurring_expenses IS 'A cost that repeats monthly. The sweep writes an ordinary vendor_expenses row from it; nothing downstream can tell the two apart.';
+
+--
+-- Name: COLUMN vendor_recurring_expenses.day_of_month; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.vendor_recurring_expenses.day_of_month IS 'Clamped to the last day of a short month, so the 31st falls on the 28th in February rather than being skipped.';
 
 --
 -- Name: vendor_views; Type: TABLE; Schema: public; Owner: -
@@ -4455,6 +4502,13 @@ ALTER TABLE ONLY public.vendor_expenses
     ADD CONSTRAINT vendor_expenses_pkey PRIMARY KEY (id);
 
 --
+-- Name: vendor_recurring_expenses vendor_recurring_expenses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_recurring_expenses
+    ADD CONSTRAINT vendor_recurring_expenses_pkey PRIMARY KEY (id);
+
+--
 -- Name: vendor_views vendor_views_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5384,10 +5438,22 @@ CREATE INDEX vendor_expense_events_vendor_idx ON public.vendor_expense_events US
 CREATE INDEX vendor_expenses_booking_idx ON public.vendor_expenses USING btree (booking_id) WHERE (booking_id IS NOT NULL);
 
 --
+-- Name: vendor_expenses_recurring_month_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX vendor_expenses_recurring_month_idx ON public.vendor_expenses USING btree (recurring_id, date_trunc('month'::text, (spent_on)::timestamp without time zone)) WHERE (recurring_id IS NOT NULL);
+
+--
 -- Name: vendor_expenses_vendor_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX vendor_expenses_vendor_idx ON public.vendor_expenses USING btree (vendor_id, spent_on DESC, id);
+
+--
+-- Name: vendor_recurring_expenses_vendor_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX vendor_recurring_expenses_vendor_idx ON public.vendor_recurring_expenses USING btree (vendor_id) WHERE is_active;
 
 --
 -- Name: vendor_views_by_day; Type: INDEX; Schema: public; Owner: -
@@ -6541,11 +6607,32 @@ ALTER TABLE ONLY public.vendor_expenses
     ADD CONSTRAINT vendor_expenses_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
 
 --
+-- Name: vendor_expenses vendor_expenses_recurring_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_expenses
+    ADD CONSTRAINT vendor_expenses_recurring_id_fkey FOREIGN KEY (recurring_id) REFERENCES public.vendor_recurring_expenses(id) ON DELETE SET NULL;
+
+--
 -- Name: vendor_expenses vendor_expenses_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.vendor_expenses
     ADD CONSTRAINT vendor_expenses_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE CASCADE;
+
+--
+-- Name: vendor_recurring_expenses vendor_recurring_expenses_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_recurring_expenses
+    ADD CONSTRAINT vendor_recurring_expenses_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+--
+-- Name: vendor_recurring_expenses vendor_recurring_expenses_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vendor_recurring_expenses
+    ADD CONSTRAINT vendor_recurring_expenses_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE CASCADE;
 
 --
 -- Name: vendor_views vendor_views_vendor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -

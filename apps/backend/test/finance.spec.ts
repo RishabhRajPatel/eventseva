@@ -17,6 +17,7 @@ import { todayIst } from '../src/bookings/booking.rules';
 import { BookingsService } from '../src/bookings/bookings.service';
 import { FakeGateway, PAYMENT_GATEWAY } from '../src/payments/gateway';
 import { CloudinaryService, signParams } from '../src/media/cloudinary.service';
+import { dueDay, monthsToCheck } from '../src/finance/recurring.service';
 import { createTestApp, TestApp } from './helpers';
 
 const inDays = (n: number) => {
@@ -483,6 +484,170 @@ describe('vendor finance (Phase F)', () => {
       expect(saved.receiptPhotoId).toBe(mine);
       // And it can be taken off again.
       expect((await as(token).patch(`/v1/partner/finance/expenses/${saved.id}`, { receipt: null }).expect(200)).body.receiptPhotoId).toBeNull();
+    });
+  });
+
+  // ------------------------------------------------------- repeating costs
+
+  /**
+   * The schedule, the sweep, and the wiring between them.
+   *
+   * The dullest test here is the first one, and it is the reason the block exists: the service and
+   * the controller were written, tested as arithmetic and never named in a module, so every one of
+   * these routes answered 404 on a running server and nothing failed. Phase E's escalation queue
+   * went out the same way. So every assertion below goes over HTTP, and the sweep is reached
+   * through `BookingsService.sweep` — the app's only scheduler — rather than by calling `writeDue`
+   * directly, because "the sweep runs it" is the part that was missing.
+   */
+  describe('costs that come round every month', () => {
+    /** The 1st of the month now in progress: a start that is behind today on every day but one. */
+    const firstOfMonth = () => `${todayIst().slice(0, 8)}01`;
+    /** Noon India time on a given day of the month now in progress. */
+    const onDay = (day: number) => new Date(`${todayIst().slice(0, 8)}${String(day).padStart(2, '0')}T12:00:00+05:30`);
+    const RENT = { category: 'rent', amountPaise: 800_000, payee: 'Godown, Rajrooppur' };
+    /** Due today, started this month: one row, and nothing from the months before it. */
+    const dueToday = () => ({ ...RENT, dayOfMonth: Number(todayIst().slice(8, 10)), startsOn: firstOfMonth() });
+
+    const sweep = (now?: Date) => t.app.get(BookingsService).sweep(now);
+    const addSchedule = (body: object, tok = token) => as(tok).post('/v1/partner/finance/recurring', body);
+    const book = async (tok = token) => (await as(tok).get('/v1/partner/finance/expenses').expect(200)).body;
+
+    it('is reachable over HTTP, and one sweep turns a schedule into an ordinary expense', async () => {
+      const list = (await as(token).get('/v1/partner/finance/recurring').expect(200)).body;
+      expect(list.items).toEqual([]);
+
+      const s = (await addSchedule(dueToday()).expect(201)).body;
+      expect(s).toMatchObject({ category: 'rent', amountPaise: 800_000, isActive: true, startsOn: firstOfMonth() });
+
+      expect(await sweep()).toMatchObject({ recurring: 1 });
+
+      // An ordinary row in the book: the P&L, the ledger and the export cannot tell it from a typed one.
+      const after = await book();
+      expect(after).toMatchObject({ total: 1, totalPaise: 800_000 });
+      expect(after.items[0]).toMatchObject({ category: 'rent', amountPaise: 800_000, spentOn: todayIst(), payee: 'Godown, Rajrooppur' });
+      expect((await summary()).expenses.recordedPaise).toBe(800_000);
+
+      // And the book's history records it the same way, so no money appears without an entry.
+      const events = (await t.db.query<{ event: string; data: { recurringId: string } }>(
+        'SELECT event, data FROM vendor_expense_events WHERE vendor_id = $1', [vendorId],
+      )).rows;
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ event: 'recorded', data: { recurringId: s.id } });
+
+      // The schedule says what it has done, so the app can show "last written on".
+      const listed = (await as(token).get('/v1/partner/finance/recurring').expect(200)).body.items[0];
+      expect(listed).toMatchObject({ id: s.id, writtenCount: 1, lastWrittenOn: todayIst() });
+    });
+
+    it('writes this month’s rent once, however many sweeps run', async () => {
+      await addSchedule(dueToday()).expect(201);
+
+      // Two at once is the case the unique index exists for: one of them finds the row already
+      // there and writes nothing, rather than both counting it as theirs.
+      const both = await Promise.all([sweep(), sweep()]);
+      expect(both[0].recurring + both[1].recurring).toBe(1);
+      expect(await sweep()).toMatchObject({ recurring: 0 });
+      expect(await book()).toMatchObject({ total: 1, totalPaise: 800_000 });
+    });
+
+    it('never writes a month before its day has arrived', async () => {
+      // Due on the 28th, starting this month: on the 10th there is nothing to write, and the
+      // months before it are all before the schedule existed.
+      await addSchedule({ ...RENT, dayOfMonth: 28, startsOn: firstOfMonth() }).expect(201);
+      expect(await sweep(onDay(10))).toMatchObject({ recurring: 0 });
+      expect(await book()).toMatchObject({ total: 0 });
+
+      expect(await sweep(onDay(28))).toMatchObject({ recurring: 1 });
+      // Read in SQL rather than from the book: on any day before the 28th the row this just wrote
+      // is dated ahead of today, and a report refuses to cover days that have not happened.
+      const written = (await t.db.query<{ d: string }>(
+        `SELECT to_char(spent_on, 'YYYY-MM-DD') AS d FROM vendor_expenses WHERE vendor_id = $1`, [vendorId],
+      )).rows;
+      expect(written.map((r) => r.d)).toEqual([`${todayIst().slice(0, 8)}28`]);
+    });
+
+    it('a schedule that has not started yet writes nothing, and can still be called off', async () => {
+      const later = (await addSchedule({ ...RENT, dayOfMonth: 1, startsOn: inDays(40) }).expect(201)).body;
+      expect(await sweep()).toMatchObject({ recurring: 0 });
+
+      // Stopping one that never ran must not end it before it begins — the table refuses that.
+      const stopped = (await as(token).delete(`/v1/partner/finance/recurring/${later.id}`).expect(200)).body;
+      expect(stopped).toMatchObject({ isActive: false, endsOn: inDays(40) });
+      expect(await book()).toMatchObject({ total: 0 });
+    });
+
+    it('changes what happens next month, and leaves what it already wrote alone', async () => {
+      const s = (await addSchedule(dueToday()).expect(201)).body;
+      await sweep();
+
+      const patched = (await as(token).patch(`/v1/partner/finance/recurring/${s.id}`, { amountPaise: 950_000 }).expect(200)).body;
+      expect(patched).toMatchObject({ amountPaise: 950_000, payee: 'Godown, Rajrooppur' });
+      // The rent already in the book is an expense the vendor may correct one at a time; a schedule
+      // does not reach back into a month whose profit has been read.
+      expect(await book()).toMatchObject({ total: 1, totalPaise: 800_000 });
+
+      // Stopping it leaves that row where it is, and writes no more.
+      const stopped = (await as(token).delete(`/v1/partner/finance/recurring/${s.id}`).expect(200)).body;
+      expect(stopped).toMatchObject({ isActive: false, endsOn: todayIst() });
+      expect(await sweep()).toMatchObject({ recurring: 0 });
+      expect(await book()).toMatchObject({ total: 1, totalPaise: 800_000 });
+    });
+
+    it('refuses a day that is not a day, a category that is not one, and an end before the start', async () => {
+      await addSchedule({ ...RENT, dayOfMonth: 0, startsOn: todayIst() }).expect(400);
+      await addSchedule({ ...RENT, dayOfMonth: 32, startsOn: todayIst() }).expect(400);
+      await addSchedule({ ...RENT, dayOfMonth: 5, startsOn: todayIst(), category: 'bribes' }).expect(400);
+      await addSchedule({ ...RENT, dayOfMonth: 5, startsOn: todayIst(), amountPaise: 0 }).expect(400);
+      expect((await addSchedule({ ...RENT, dayOfMonth: 5, startsOn: inDays(10), endsOn: inDays(5) }).expect(400)).body.error)
+        .toMatchObject({ code: 'VALIDATION', field: 'endsOn' });
+
+      /**
+       * And the same end, arriving as a PATCH that never mentions the start. Only the table's own
+       * CHECK stood between this and a row that ends before it begins, and a constraint reached
+       * through the API is a 500 for what is a correctable typo.
+       */
+      const s = (await addSchedule({ ...RENT, dayOfMonth: 5, startsOn: inDays(10) }).expect(201)).body;
+      expect((await as(token).patch(`/v1/partner/finance/recurring/${s.id}`, { endsOn: inDays(5) }).expect(400)).body.error)
+        .toMatchObject({ code: 'VALIDATION', field: 'endsOn' });
+      expect((await as(token).get('/v1/partner/finance/recurring').expect(200)).body.items).toHaveLength(1);
+    });
+
+    it('is one vendor’s own, and the sweep keeps it that way', async () => {
+      const mine = (await addSchedule(dueToday()).expect(201)).body;
+      const other = await makeVendor('9855555555', 'Rival DJ');
+      await addSchedule({ ...dueToday(), amountPaise: 400_000, payee: 'Their shed' }, other.token).expect(201);
+
+      expect(await sweep()).toMatchObject({ recurring: 2 });
+      expect(await book()).toMatchObject({ total: 1, totalPaise: 800_000 });
+      expect(await book(other.token)).toMatchObject({ total: 1, totalPaise: 400_000 });
+
+      // Somebody else's schedule is the same 404 as one that was never real.
+      expect((await as(other.token).get('/v1/partner/finance/recurring').expect(200)).body.items).toHaveLength(1);
+      await as(other.token).patch(`/v1/partner/finance/recurring/${mine.id}`, { amountPaise: 1 }).expect(404);
+      await as(other.token).delete(`/v1/partner/finance/recurring/${mine.id}`).expect(404);
+      await as(token).patch(`/v1/partner/finance/recurring/${mine.id}`, { amountPaise: 850_000 }).expect(200);
+    });
+
+    it('needs a partner token, and a vendor profile', async () => {
+      await t.http().get('/v1/partner/finance/recurring').expect(401);
+      await as(customerToken).get('/v1/partner/finance/recurring').expect(403);
+      const fresh = (await t.login('9866666666', 'partner')).body.accessToken;
+      await as(fresh).get('/v1/partner/finance/recurring').expect(404);
+    });
+
+    /**
+     * The clock arithmetic, stated on its own: the 31st of February does not exist, and a sweep
+     * that has not run for a week must catch up without inventing a quarter of back-dated rent.
+     */
+    it('clamps a short month and bounds the catch-up window', () => {
+      expect(dueDay(2027, 2, 31)).toBe('2027-02-28');
+      expect(dueDay(2028, 2, 31)).toBe('2028-02-29');
+      expect(dueDay(2027, 4, 31)).toBe('2027-04-30');
+      expect(dueDay(2027, 4, 5)).toBe('2027-04-05');
+
+      expect(monthsToCheck('2027-01-15')).toEqual([
+        { year: 2026, month1: 11 }, { year: 2026, month1: 12 }, { year: 2027, month1: 1 },
+      ]);
     });
   });
 

@@ -89,6 +89,8 @@ import { BroadcastsService } from './broadcasts/broadcasts.service';
 import { AdminBroadcastsController, NotificationPreferencesController } from './broadcasts/broadcasts.controller';
 import { AdminRefundRequestsController, CustomerRefundRequestsController, PartnerRefundRequestsController } from './refunds/refund-requests.controller';
 import { PartnerFinanceController } from './finance/finance.controller';
+import { RecurringExpensesController } from './finance/recurring.controller';
+import { RecurringExpensesService } from './finance/recurring.service';
 import { PlanningController } from './planning/planning.controller';
 import { AdminInspirationController, InspirationController, SavedInspirationController, VendorCompareController } from './discovery/discovery.controller';
 import { VendorViewsService } from './analytics/vendor-views.service';
@@ -158,6 +160,7 @@ class ConfigModule {}
     PartnerHomeController,
     PartnerAnalyticsController,
     PartnerFinanceController,
+    RecurringExpensesController,
     AdminCommissionController,
     AdminLookupController,
     AdminDisputesController,
@@ -249,6 +252,7 @@ class ConfigModule {}
     DeliveryService,
     DamageService,
     FinanceService,
+    RecurringExpensesService,
     CommissionService,
     DisputesService,
     RefundRequestsService,

@@ -2,7 +2,7 @@
 
 # EventSeva database tables
 
-85 tables in PostgreSQL. Money is always in paise (₹1 = 100); `day` columns are India dates.
+86 tables in PostgreSQL. Money is always in paise (₹1 = 100); `day` columns are India dates.
 Table descriptions come from `COMMENT ON TABLE` in the migrations.
 
 ## Contents
@@ -16,7 +16,7 @@ Table descriptions come from `COMMENT ON TABLE` in the migrations.
 - **Money:** [payments](#payments), [refunds](#refunds), [refund_requests](#refund_requests), [payouts](#payouts), [commission_rules](#commission_rules), [coupons](#coupons), [coupon_redemptions](#coupon_redemptions), [coupon_cities](#coupon_cities), [coupon_vendors](#coupon_vendors), [featured_plans](#featured_plans), [featured_purchases](#featured_purchases), [vendor_expenses](#vendor_expenses)
 - **Messages, notifications and support:** [conversations](#conversations), [messages](#messages), [notifications](#notifications), [complaints](#complaints), [disputes](#disputes), [dispute_events](#dispute_events), [dispute_evidence](#dispute_evidence), [admin_audit_log](#admin_audit_log), [system_alerts](#system_alerts), [broadcasts](#broadcasts), [broadcast_recipients](#broadcast_recipients)
 - **Risk and investigation:** [risk_signals](#risk_signals), [risk_cases](#risk_cases), [risk_case_signals](#risk_case_signals), [risk_case_events](#risk_case_events)
-- **Other:** [booking_state_history](#booking_state_history), [booking_state_moves](#booking_state_moves), [cash_receipts](#cash_receipts), [checkouts](#checkouts), [commission_dues](#commission_dues), [damage_evidence](#damage_evidence), [damage_report_events](#damage_report_events), [damage_reports](#damage_reports), [delivery_runs](#delivery_runs), [event_budget_categories](#event_budget_categories), [event_expenses](#event_expenses), [event_tasks](#event_tasks), [handover_codes](#handover_codes), [inspiration_categories](#inspiration_categories), [inspiration_items](#inspiration_items), [inspiration_saves](#inspiration_saves), [invoice_counters](#invoice_counters), [invoices](#invoices), [payment_orders](#payment_orders), [platform_settings](#platform_settings), [service_bundles](#service_bundles), [service_config_history](#service_config_history), [vendor_expense_events](#vendor_expense_events), [webhook_events](#webhook_events)
+- **Other:** [booking_state_history](#booking_state_history), [booking_state_moves](#booking_state_moves), [cash_receipts](#cash_receipts), [checkouts](#checkouts), [commission_dues](#commission_dues), [damage_evidence](#damage_evidence), [damage_report_events](#damage_report_events), [damage_reports](#damage_reports), [delivery_runs](#delivery_runs), [event_budget_categories](#event_budget_categories), [event_expenses](#event_expenses), [event_tasks](#event_tasks), [handover_codes](#handover_codes), [inspiration_categories](#inspiration_categories), [inspiration_items](#inspiration_items), [inspiration_saves](#inspiration_saves), [invoice_counters](#invoice_counters), [invoices](#invoices), [payment_orders](#payment_orders), [platform_settings](#platform_settings), [service_bundles](#service_bundles), [service_config_history](#service_config_history), [vendor_expense_events](#vendor_expense_events), [vendor_recurring_expenses](#vendor_recurring_expenses), [webhook_events](#webhook_events)
 
 ## Allowed values (enums)
 
@@ -1377,6 +1377,7 @@ Money a vendor spent running their business, entered by them. The only part of t
 | `created_by` | uuid | yes |  | → [users](#users).id |
 | `created_at` | timestamp with time zone | yes | `now()` |  |
 | `updated_at` | timestamp with time zone | yes | `now()` |  |
+| `recurring_id` | uuid |  |  | → [vendor_recurring_expenses](#vendor_recurring_expenses).id; The schedule this row was written from, if any. NULL for a cost the vendor typed in themselves. |
 
 <details><summary>Rules and indexes</summary>
 
@@ -1387,6 +1388,7 @@ Money a vendor spent running their business, entered by them. The only part of t
 - Check: `CHECK ((category = ANY (ARRAY['staff'::text, 'delivery'::text, 'transport'::text, 'fuel'::text, 'rent'::text, 'utilities'::text, 'purchase'::text, 'repair'::text, 'maintenance'::text, 'marketing'::text, 'food'::text, 'packaging'::text, 'tax'::text, 'other'::text])))`
 - Check: `CHECK ((payment_method = ANY (ARRAY['cash'::text, 'upi'::text, 'bank'::text, 'card'::text, 'other'::text])))`
 - Index: `CREATE INDEX ON vendor_expenses USING btree (booking_id) WHERE (booking_id IS NOT NULL)`
+- Index: `CREATE UNIQUE INDEX ON vendor_expenses USING btree (recurring_id, date_trunc('month'::text, (spent_on)::timestamp without time zone)) WHERE (recurring_id IS NOT NULL)`
 - Index: `CREATE INDEX ON vendor_expenses USING btree (vendor_id, spent_on DESC, id)`
 
 </details>
@@ -2403,6 +2405,40 @@ Every write to a vendor's expense book, in order. Append-only, enforced by a tri
 - Check: `CHECK ((event = ANY (ARRAY['recorded'::text, 'changed'::text, 'removed'::text])))`
 - Index: `CREATE INDEX ON vendor_expense_events USING btree (expense_id, id)`
 - Index: `CREATE INDEX ON vendor_expense_events USING btree (vendor_id, id DESC)`
+
+</details>
+
+### vendor_recurring_expenses
+
+A cost that repeats monthly. The sweep writes an ordinary vendor_expenses row from it; nothing downstream can tell the two apart.
+
+| Column | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | yes | `gen_random_uuid()` | primary key |
+| `vendor_id` | uuid | yes |  | → [vendors](#vendors).id |
+| `category` | text | yes |  |  |
+| `amount_paise` | integer | yes |  |  |
+| `day_of_month` | integer | yes |  | Clamped to the last day of a short month, so the 31st falls on the 28th in February rather than being skipped. |
+| `payee` | text |  |  |  |
+| `note` | text |  |  |  |
+| `payment_method` | text | yes | `'cash'::text` |  |
+| `starts_on` | date | yes |  |  |
+| `ends_on` | date |  |  |  |
+| `is_active` | boolean | yes | `true` |  |
+| `created_by` | uuid | yes |  | → [users](#users).id |
+| `created_at` | timestamp with time zone | yes | `now()` |  |
+| `updated_at` | timestamp with time zone | yes | `now()` |  |
+
+<details><summary>Rules and indexes</summary>
+
+- Check: `CHECK (((amount_paise > 0) AND (amount_paise <= 100000000)))`
+- Check: `CHECK (((day_of_month >= 1) AND (day_of_month <= 31)))`
+- Check: `CHECK (((ends_on IS NULL) OR (ends_on >= starts_on)))`
+- Check: `CHECK (((note IS NULL) OR (length(note) <= 300)))`
+- Check: `CHECK (((payee IS NULL) OR ((length(btrim(payee)) >= 1) AND (length(btrim(payee)) <= 120))))`
+- Check: `CHECK ((category = ANY (ARRAY['staff'::text, 'delivery'::text, 'transport'::text, 'fuel'::text, 'rent'::text, 'utilities'::text, 'purchase'::text, 'repair'::text, 'maintenance'::text, 'marketing'::text, 'food'::text, 'packaging'::text, 'tax'::text, 'other'::text])))`
+- Check: `CHECK ((payment_method = ANY (ARRAY['cash'::text, 'upi'::text, 'bank'::text, 'card'::text, 'other'::text])))`
+- Index: `CREATE INDEX ON vendor_recurring_expenses USING btree (vendor_id) WHERE is_active`
 
 </details>
 
