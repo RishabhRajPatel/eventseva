@@ -195,15 +195,28 @@ export function toUpdateBody(form: BroadcastForm): BroadcastForm {
   };
 }
 
-/** Nothing to save when the form still matches what the server holds. */
+/**
+ * Nothing to save when the form still matches what the server holds.
+ *
+ * Targets are compared SORTED, position by position, not by "same length and every one present" —
+ * that pair of tests calls `[1,1,2]` and `[1,2,2]` equal. Checkbox toggles cannot produce a
+ * duplicate today, so this is a correctness guard rather than a live bug; `city-coverage.ts`
+ * already sorts for the same reason and the two should not disagree about what equal means.
+ */
+const sameIds = (x: number[], y: number[]): boolean => {
+  if (x.length !== y.length) return false;
+  const a = [...x].sort((m, n) => m - n);
+  const b = [...y].sort((m, n) => m - n);
+  return a.every((id, i) => id === b[i]);
+};
+
 export function isUnedited(b: Broadcast, form: BroadcastForm): boolean {
   const a = toUpdateBody(formFrom(b));
   const c = toUpdateBody(form);
   return (
     a.titleEn === c.titleEn && a.titleHi === c.titleHi && a.bodyEn === c.bodyEn && a.bodyHi === c.bodyHi &&
     a.audience === c.audience &&
-    a.cityIds.length === c.cityIds.length && a.cityIds.every((id) => c.cityIds.includes(id)) &&
-    a.categoryIds.length === c.categoryIds.length && a.categoryIds.every((id) => c.categoryIds.includes(id))
+    sameIds(a.cityIds, c.cityIds) && sameIds(a.categoryIds, c.categoryIds)
   );
 }
 

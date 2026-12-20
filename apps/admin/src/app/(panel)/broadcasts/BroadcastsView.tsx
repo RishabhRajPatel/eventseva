@@ -130,7 +130,10 @@ export function BroadcastsView() {
       {composing ? (
         <Compose lookup={lookup.data} onClose={() => setComposing(false)} onDone={() => state.reload()} />
       ) : null}
-      {open ? <Detail id={open} lookup={lookup.data} onClose={() => setOpen(null)} onChanged={() => state.reload()} /> : null}
+      {/* `key` so opening a different announcement REMOUNTS this panel. Without it the delivery
+          log inside keeps its page number, and announcement B is asked for page 3 because A was
+          left on page 3 — an empty log on a broadcast that has recipients. */}
+      {open ? <Detail key={open} id={open} lookup={lookup.data} onClose={() => setOpen(null)} onChanged={() => state.reload()} /> : null}
     </div>
   );
 }
@@ -304,7 +307,7 @@ function Detail({ id, lookup, onClose, onChanged }: { id: string; lookup: Coupon
 
             {/* ADM-41. Shown only once it has gone: the rows are written by the send, so before
                 one this list is empty by construction. */}
-            {hasDeliveryLog(b.status) ? <DeliveryLog broadcastId={b.id} /> : null}
+            {hasDeliveryLog(b.status) ? <DeliveryLog key={b.id} broadcastId={b.id} /> : null}
 
             {canEditBroadcast(b.status) ? (
               <div className="btn-row">

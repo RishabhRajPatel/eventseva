@@ -239,7 +239,7 @@ test('a duplicate submit cannot be fired while one is in flight', () => {
 test('ADM-41’s editing, delivery log, send and cancel are unchanged', () => {
   assert.match(VIEW, /onConfirm=\{\(\) => api\.post\(`\/v1\/admin\/broadcasts\/\$\{b\.id\}\/send`\)\}/);
   assert.match(VIEW, /onConfirm=\{\(\) => api\.delete\(`\/v1\/admin\/broadcasts\/\$\{b\.id\}`\)\}/);
-  assert.match(VIEW, /\{hasDeliveryLog\(b\.status\) \? <DeliveryLog broadcastId=\{b\.id\} \/> : null\}/);
+  assert.match(VIEW, /\{hasDeliveryLog\(b\.status\) \? <DeliveryLog key=\{b\.id\} broadcastId=\{b\.id\} \/> : null\}/);
   assert.match(VIEW, /useApiQuery<BroadcastPreview>\(`\/v1\/admin\/broadcasts\/\$\{id\}\/preview`\)/);
   assert.equal(hasDeliveryLog('draft'), false);
   assert.equal(hasDeliveryLog('sent'), true);

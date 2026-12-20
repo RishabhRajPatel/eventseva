@@ -249,6 +249,13 @@ test('an empty list is empty, and a malformed payload does not throw', () => {
 
 const VIEW = readFileSync(join(here, '..', 'app', '(panel)', 'risk', 'RiskView.tsx'), 'utf8').replace(/\r\n/g, '\n');
 
+test('the subjects tab normalises its rows once per render', () => {
+  // Was three passes — isEmpty, the table and the pager. The table and pager now share one.
+  assert.match(VIEW, /const rows = subjectRows\(data\);/);
+  assert.equal(VIEW.match(/subjectRows\(/g)?.length, 2, 'isEmpty + the single pass');
+  assert.doesNotMatch(VIEW, /count=\{subjectRows\(data\)\.length\}/, 'the pager must reuse the pass');
+});
+
 test('loading, empty and error states are delegated to QueryView, not reimplemented', () => {
   const tab = VIEW.slice(VIEW.indexOf('function Subjects('), VIEW.indexOf('/** Every signal,'));
   assert.match(tab, /<QueryView\b/);

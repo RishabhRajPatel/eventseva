@@ -189,7 +189,33 @@ test('recipients is a delivery log, written by the send — not a pre-send previ
   for (const status of ['draft', 'scheduled', 'cancelled'] as BroadcastStatus[]) {
     assert.equal(hasDeliveryLog(status), false, `${status} has no recipients rows yet`);
   }
-  assert.match(VIEW, /\{hasDeliveryLog\(b\.status\) \? <DeliveryLog broadcastId=\{b\.id\} \/> : null\}/);
+  assert.match(VIEW, /\{hasDeliveryLog\(b\.status\) \? <DeliveryLog key=\{b\.id\} broadcastId=\{b\.id\} \/> : null\}/);
+});
+
+test('a panel holding its own state is keyed, so opening another record resets it', () => {
+  // The bug this pins: DeliveryLog keeps `page` in component state. Without a `key`, closing
+  // announcement A on page 3 and opening B left the page at 3, so B was asked for page 3 and came
+  // back empty — an empty delivery log on a broadcast that has recipients.
+  assert.match(VIEW, /\{open \? <Detail key=\{open\} id=\{open\}/, 'the detail panel must remount per announcement');
+  assert.match(VIEW, /<DeliveryLog key=\{b\.id\} broadcastId=\{b\.id\} \/>/, 'the delivery log must remount per announcement');
+  // Every other stateful panel in the panel already does this; they must not drift apart.
+  const cities = read(join('..', 'app', '(panel)', 'cities', 'CitiesView.tsx'));
+  assert.match(cities, /<CityCoverage key=\{coverageFor\.id\}/);
+  assert.match(cities, /<CityLists key=\{listsFor\.id\}/);
+  const perf = read(join('..', 'app', '(panel)', 'performance', 'PerformanceView.tsx'));
+  assert.match(perf, /key=\{open\.id\}/);
+});
+
+test('isUnedited compares target lists as sorted sequences, not by presence alone', () => {
+  // `length equal && every id present` calls [1,1,2] and [1,2,2] identical. Checkbox toggles
+  // cannot produce a duplicate today, so this guards the comparison rather than a live path —
+  // and city-coverage.ts already sorts, so the two must agree on what equal means.
+  const b = broadcast({ cityIds: [1, 1, 2] });
+  assert.equal(isUnedited(b, { ...formFrom(b), cityIds: [1, 2, 2] }), false, 'duplicates must not compare equal');
+  assert.equal(isUnedited(b, { ...formFrom(b), cityIds: [2, 1, 1] }), true, 'order alone is still not a change');
+  const c = broadcast({ categoryIds: [7, 7] });
+  assert.equal(isUnedited(c, { ...formFrom(c), categoryIds: [7, 8] }), false);
+  assert.equal(isUnedited(c, { ...formFrom(c), categoryIds: [7, 7] }), true);
 });
 
 test('the pre-send audience preview is untouched and still comes from :id/preview', () => {

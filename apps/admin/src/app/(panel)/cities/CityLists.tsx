@@ -116,14 +116,17 @@ function Vendors({ cityId, cityName, page, onPage, linked }: { cityId: number; c
         </EmptyState>
       }
     >
-      {(data) => (
+      {(data) => {
+        // Normalised once: the table and the pager were each re-running the same filter+map.
+        const rows = cityVendorRows(data);
+        return (
         <>
           <p className="small muted">Every vendor registered in {cityName}, approved ones first. Includes those still waiting and those turned down.</p>
           <div className="table-wrap">
             <table className="tbl">
               <TableHead cols={VENDOR_COLS} />
               <tbody>
-                {cityVendorRows(data).map((v) => (
+                {rows.map((v) => (
                   <tr key={v.id}>
                     <td>
                       {linked ? (
@@ -150,9 +153,10 @@ function Vendors({ cityId, cityName, page, onPage, linked }: { cityId: number; c
               </tbody>
             </table>
           </div>
-          <ListPager page={data.page} hasMore={data.hasMore} count={cityVendorRows(data).length} onPage={onPage} />
+          <ListPager page={data.page} hasMore={data.hasMore} count={rows.length} onPage={onPage} />
         </>
-      )}
+        );
+      }}
     </QueryView>
   );
 }
@@ -167,7 +171,10 @@ function Bookings({ cityId, cityName, page, onPage, linked }: { cityId: number; 
       isEmpty={(d) => cityBookingRows(d).length === 0}
       empty={<EmptyState title="Nothing booked here">No event in {cityName} has a booking against it.</EmptyState>}
     >
-      {(data) => (
+      {(data) => {
+        // Normalised once, as above.
+        const rows = cityBookingRows(data);
+        return (
         <>
           <p className="small muted">
             Bookings whose <b>event</b> is in {cityName}, newest event day first — not bookings taken by vendors based here. A vendor from
@@ -177,7 +184,7 @@ function Bookings({ cityId, cityName, page, onPage, linked }: { cityId: number; 
             <table className="tbl">
               <TableHead cols={BOOKING_COLS} />
               <tbody>
-                {cityBookingRows(data).map((b) => (
+                {rows.map((b) => (
                   <tr key={b.id}>
                     <td className="nowrap">{b.day || '—'}</td>
                     <td>
@@ -196,9 +203,10 @@ function Bookings({ cityId, cityName, page, onPage, linked }: { cityId: number; 
               </tbody>
             </table>
           </div>
-          <ListPager page={data.page} hasMore={data.hasMore} count={cityBookingRows(data).length} onPage={onPage} />
+          <ListPager page={data.page} hasMore={data.hasMore} count={rows.length} onPage={onPage} />
         </>
-      )}
+        );
+      }}
     </QueryView>
   );
 }

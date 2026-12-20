@@ -265,6 +265,19 @@ test('cancelling the dialog runs nothing', () => {
 
 // ---------- loading, empty and error wiring (source-level, not rendered) ----------
 
+test('each list normalises its rows once per render, not once per consumer', () => {
+  // Both tabs used to call the normaliser three times — isEmpty, the table, and the pager — each
+  // re-running the same filter+map over the page. The table and the pager now share one pass.
+  const lists = read(join('..', 'app', '(panel)', 'cities', 'CityLists.tsx'));
+  assert.match(lists, /const rows = cityVendorRows\(data\);/);
+  assert.match(lists, /const rows = cityBookingRows\(data\);/);
+  // One call each inside the render body: the remaining ones are the isEmpty callbacks, which
+  // QueryView invokes separately and only when it needs them.
+  assert.equal(lists.match(/cityVendorRows\(/g)?.length, 2, 'isEmpty + the single pass');
+  assert.equal(lists.match(/cityBookingRows\(/g)?.length, 2);
+  assert.doesNotMatch(lists, /count=\{city(Vendor|Booking)Rows\(data\)\.length\}/, 'the pager must reuse the pass');
+});
+
 test('both lists delegate their states to the shared QueryView', () => {
   const lists = read(join('..', 'app', '(panel)', 'cities', 'CityLists.tsx'));
   assert.equal(lists.match(/<QueryView/g)?.length, 2, 'one per tab');

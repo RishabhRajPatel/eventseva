@@ -264,7 +264,10 @@ function Subjects({ role, onOpen }: { role: AdminRole; onOpen: (id: string) => v
           </EmptyState>
         }
       >
-        {(data) => (
+        {(data) => {
+          // Normalised once: the table and the pager were each re-running the same filter+map.
+          const rows = subjectRows(data);
+          return (
           <>
             {/* The threshold is the server's number, printed, never used to decide anything here. */}
             <p className="small muted">
@@ -274,7 +277,7 @@ function Subjects({ role, onOpen }: { role: AdminRole; onOpen: (id: string) => v
               <table className="tbl">
                 <TableHead cols={SUBJECT_COLS} />
                 <tbody>
-                  {subjectRows(data).map((s) => {
+                  {rows.map((s) => {
                     const href = subjectHref(s, { vendors: vendorLinks });
                     return (
                       <tr key={`${s.subjectKind}:${s.subjectId}`}>
@@ -325,9 +328,10 @@ function Subjects({ role, onOpen }: { role: AdminRole; onOpen: (id: string) => v
                 </tbody>
               </table>
             </div>
-            <Pager page={data.page} hasMore={data.hasMore} count={subjectRows(data).length} pageSize={SUBJECTS_PAGE_SIZE} hrefFor={(p) => hrefWith({ page: p })} />
+            <Pager page={data.page} hasMore={data.hasMore} count={rows.length} pageSize={SUBJECTS_PAGE_SIZE} hrefFor={(p) => hrefWith({ page: p })} />
           </>
-        )}
+          );
+        }}
       </QueryView>
     </>
   );
