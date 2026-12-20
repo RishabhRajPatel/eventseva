@@ -13,6 +13,8 @@ import {
   type CommissionForm, type CommissionRule, type CommissionRules, type CommissionScope,
 } from '@/lib/commission';
 import { can } from '@/lib/roles';
+import { BulkCommission } from './BulkCommission';
+import { EffectiveLookup } from './EffectiveLookup';
 
 
 /** Ids and names for the two pickers; see AdminLookupController. */
@@ -62,6 +64,8 @@ export function CommissionView() {
   const advancePercent = settings.data?.advancePercent ?? 25;
 
   const [creating, setCreating] = useState(false);
+  /** ADM-27: the bulk rollout panel, open or not. */
+  const [bulk, setBulk] = useState(false);
   const [closing, setClosing] = useState<CommissionRule | null>(null);
   const [form, setForm] = useState<CommissionForm>(EMPTY_FORM);
   const errors = formErrors(form, advancePercent);
@@ -90,6 +94,12 @@ export function CommissionView() {
             Publish a rate
           </Button>
         ) : null}
+        {/* ADM-27. Same `commission.manage` gate as the single-rule button — no widening. */}
+        {manage ? (
+          <Button className="btn btn-outline-royal" aria-pressed={bulk} onClick={() => setBulk((b) => !b)}>
+            Roll out to many
+          </Button>
+        ) : null}
       </PageHead>
 
       <div className="note">
@@ -99,6 +109,22 @@ export function CommissionView() {
           next one.
         </span>
       </div>
+
+      {/* ADM-28. A read, so it is gated by the section itself (finance and super only) rather than
+          by `commission.manage`, which is for changes. Everyone who can see this page can see it. */}
+      <EffectiveLookup vendors={targets.data?.vendors ?? []} />
+
+      {/* ADM-27. Inline rather than a modal: a rollout review can run to two hundred names, and a
+          dialog is the wrong shape for a list somebody has to actually read before confirming. */}
+      {manage && bulk ? (
+        <BulkCommission
+          vendors={targets.data?.vendors ?? []}
+          categories={targets.data?.categories ?? []}
+          advancePercent={advancePercent}
+          onClose={() => setBulk(false)}
+          onDone={rules.reload}
+        />
+      ) : null}
 
       <QueryView
         state={rules}

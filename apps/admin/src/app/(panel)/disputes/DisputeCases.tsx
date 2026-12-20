@@ -9,13 +9,17 @@ import { EmptyState, Pager, QueryView, StatusPill, TableHead, TableSkeleton, typ
 import { useApiQuery } from '@/hooks/useApiQuery';
 import { useUrlState } from '@/hooks/useUrlState';
 import { api } from '@/lib/api';
+import { isApiError } from '@/lib/errors';
 import {
-  DECISION_LABELS, DISPUTE_DECISIONS, DISPUTE_ERRORS, DISPUTE_KIND_LABELS, DISPUTE_KINDS, DISPUTE_STATUS, DISPUTE_STATUSES,
-  eventLabel, isLive, MOVE_COPY, moveNeedsNote, movesFor, RAISED_BY,
+  canAddEvidence, DECISION_LABELS, DISPUTE_DECISIONS, DISPUTE_ERRORS, DISPUTE_KIND_LABELS, DISPUTE_KINDS, DISPUTE_STATUS,
+  DISPUTE_STATUSES, disputeEvidencePath, eventLabel, EVIDENCE_NOTE_MAX, evidenceError, isLive, MOVE_COPY, moveNeedsNote,
+  movesFor, RAISED_BY, toEvidenceBody,
   type DisputeCase, type DisputeCasePage, type DisputeDecision, type DisputeMove, type DisputeStatus,
 } from '@/lib/dispute-cases';
+import { disputeAssignPath } from '@/lib/case-ownership';
 import { shortId } from '@/lib/labels';
 import { canView } from '@/lib/roles';
+import { TakeCase } from '@/components/TakeCase';
 
 const COLS: Col[] = [
   { label: 'Booking' },
@@ -151,6 +155,9 @@ function CaseFile({ id, onClose, onChanged }: { id: string; onClose: () => void;
   const [move, setMove] = useState<DisputeMove | null>(null);
   const [noting, setNoting] = useState(false);
   const [asking, setAsking] = useState(false);
+  /** ADM-30c: the written-evidence dialog and its text. */
+  const [adding, setAdding] = useState(false);
+  const [evidence, setEvidence] = useState('');
   const [decision, setDecision] = useState<DisputeDecision>('customer');
   const [internal, setInternal] = useState(true);
   const [note, setNote] = useState('');
@@ -225,6 +232,28 @@ function CaseFile({ id, onClose, onChanged }: { id: string; onClose: () => void;
               <button type="button" className="btn" onClick={() => setNoting(true)}>
                 Add a note
               </button>
+              {/* ADM-30b. Only while it is live: the server would assign a decided dispute too
+                  (`lock()` checks existence only), but there is nothing left to work on — the
+                  same judgement `movesFor` already makes about the other actions. */}
+              {isLive(c.status) ? (
+                <TakeCase
+                  path={disputeAssignPath(c.id)}
+                  assignedTo={c.assignedTo}
+                  assignedToEmail={c.assignedToEmail}
+                  what="dispute"
+                  onDone={() => {
+                    state.reload();
+                    onChanged();
+                  }}
+                />
+              ) : null}
+              {/* ADM-30c. Beside "Ask for evidence": the team putting something on the record
+                  itself, rather than requesting it from a party. */}
+              {canAddEvidence(c.status) ? (
+                <button type="button" className="btn" onClick={() => { setEvidence(''); setAdding(true); }}>
+                  Add written evidence
+                </button>
+              ) : null}
               {isLive(c.status) ? (
                 <button type="button" className="btn" onClick={() => setAsking(true)}>
                   Ask for evidence
@@ -277,6 +306,51 @@ function CaseFile({ id, onClose, onChanged }: { id: string; onClose: () => void;
                 onClose={() => setMove(null)}
                 onDone={reload}
               />
+            ) : null}
+
+            {/* ADM-30c. Its own dialog, not the note one: evidence goes to `dispute_evidence`,
+                which `get()` returns to the customer and the vendor with no filter, while an
+                internal note is filtered out for them. Different table, different audience. */}
+            {adding ? (
+              <FormDialog
+                title="Add written evidence"
+                confirmLabel="Add to the record"
+                busyLabel="Adding…"
+                valid={evidenceError(evidence) === null}
+                describeError={(e) => (isApiError(e) ? (DISPUTE_ERRORS[e.code] ?? null) : null)}
+                successMessage="Added to the evidence on this dispute."
+                onConfirm={() => api.post(disputeEvidencePath(c.id), toEvidenceBody(evidence))}
+                onClose={() => setAdding(false)}
+                onDone={reload}
+              >
+                {(tried) => (
+                  <>
+                    <p className="small">
+                      <b>Both the customer and the vendor can read this.</b> Evidence is part of the dispute record, not a
+                      note to the team — use &ldquo;Add a note&rdquo; and keep it internal for anything they should not see.
+                    </p>
+                    <FormField
+                      id="evidence-note"
+                      label="What the evidence is"
+                      error={tried ? (evidenceError(evidence) ?? undefined) : undefined}
+                      hint={`${evidence.trim().length}/${EVIDENCE_NOTE_MAX} · Nobody is notified; it appears on the case for both sides.`}
+                    >
+                      <textarea
+                        className="input"
+                        rows={4}
+                        maxLength={EVIDENCE_NOTE_MAX}
+                        value={evidence}
+                        placeholder="What was produced, who gave it, and when"
+                        onChange={(e) => setEvidence(e.target.value)}
+                      />
+                    </FormField>
+                    {/* No photo control: an admin has no signer that can upload one. */}
+                    <p className="small muted">
+                      Text only. Photographs can be added by the customer or the vendor from their own apps.
+                    </p>
+                  </>
+                )}
+              </FormDialog>
             ) : null}
 
             {noting ? (

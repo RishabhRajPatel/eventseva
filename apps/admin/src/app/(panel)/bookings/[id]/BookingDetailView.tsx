@@ -16,6 +16,13 @@ import { BookingEngine } from './BookingEngine';
 // Finance only, opened on demand: its own chunk.
 const RefundDialog = dynamic(() => import('./RefundDialog').then((m) => m.RefundDialog));
 
+// ADM-22b. Its own chunk too: it makes a second request of its own, and only support and finance
+// ever see it.
+const BookingRefundRequests = dynamic(() => import('./BookingRefundRequests').then((m) => m.BookingRefundRequests));
+
+// ADM-29b. Same reasoning: a request of its own, support and finance only.
+const BookingDisputes = dynamic(() => import('./BookingDisputes').then((m) => m.BookingDisputes));
+
 const ACTOR: Record<string, string> = { customer: 'Customer', vendor: 'Vendor', admin: 'Admin', system: 'System job', gateway: 'Payment gateway' };
 
 export function BookingDetailView() {
@@ -255,6 +262,14 @@ function BookingDetail({ booking: b, refreshing, reload }: { booking: AdminBooki
           </div>
         </section>
       ) : null}
+
+      {/* ADM-22b. Below the refund queue, because it answers the next question that queue raises:
+          who asked, and can we still give anything back. Gated on the same section the route's
+          @AdminRoles('finance', 'support') guard allows. */}
+      {canView(role, 'refundRequests') ? <BookingRefundRequests bookingId={b.id} role={role} /> : null}
+
+      {/* ADM-29b. Gated on the same section the route's @AdminRoles('support', 'finance') allows. */}
+      {canView(role, 'disputes') ? <BookingDisputes bookingId={b.id} role={role} /> : null}
 
       {b.payMode === 'cash' ? (
         <section className="box stack" aria-labelledby="cash-title">

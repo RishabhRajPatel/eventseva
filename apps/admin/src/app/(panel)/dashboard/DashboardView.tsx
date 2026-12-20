@@ -9,7 +9,9 @@ import { CardSkeleton, PageHead, QueryView, RefreshingHint, StatusPill } from '@
 import type { Dashboard } from '@/lib/admin-types';
 import { BOOKING_STATUS } from '@/lib/labels';
 import { canView, type AdminRole, type Section } from '@/lib/roles';
+import { canSeeActivity } from '@/lib/activity';
 import { AlertsBanner } from './AlertsBanner';
+import { RecentActivity } from './RecentActivity';
 import { SmsBudgetCard } from './SmsBudgetCard';
 import styles from './dashboard.module.css';
 
@@ -82,6 +84,11 @@ export function DashboardView() {
                 <TopCategories data={d} />
               </div>
             </div>
+
+            {/* ADM-07. Gated, not hidden: a role that cannot see the audit log never renders this
+                section and therefore never sends the request. The server would answer 403 either
+                way — this just means no admin is shown an error for a widget they did not ask for. */}
+            {canSeeActivity(role) ? <RecentActivity /> : null}
           </>
         )}
       </QueryView>

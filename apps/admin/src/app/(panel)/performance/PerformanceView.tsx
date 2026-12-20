@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { useState } from 'react';
 import { rupees } from '@eventseva/app-shared';
 import { useShell } from '@/components/ShellContext';
 import { ClearFilters, EmptyState, PageHead, Pager, QueryView, RefreshingHint, TableHead, TableSkeleton, type Col } from '@/components/ui';
@@ -7,6 +8,7 @@ import { useApiQuery } from '@/hooks/useApiQuery';
 import { useUrlState } from '@/hooks/useUrlState';
 import { METRICS, metricText, type PerformancePage, type VendorScore } from '@/lib/revenue';
 import { canView } from '@/lib/roles';
+import { VendorScorecard } from './VendorScorecard';
 
 const COLS: Col[] = [
   { label: 'Vendor' },
@@ -36,6 +38,8 @@ export function PerformanceView() {
   const page = Number(params.get('page') ?? '1') || 1;
   const state = useApiQuery<PerformancePage>('/v1/admin/performance', { from, to, sort, page });
   const vendorLinks = canView(session.admin.role, 'vendors');
+  /** ADM-13: which row is drilled into, if any. */
+  const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
 
   return (
     <div className="page">
@@ -81,12 +85,25 @@ export function PerformanceView() {
             <p className="small muted">
               {data.from} to {data.to}, counted on the day of the event.
             </p>
+
+            {/* ADM-13. The SAME window the list was read in travels with the drilldown, so the two
+                can never answer for different dates. */}
+            {open ? (
+              <VendorScorecard
+                key={open.id}
+                vendorId={open.id}
+                vendorName={open.name}
+                from={data.from}
+                to={data.to}
+                onClose={() => setOpen(null)}
+              />
+            ) : null}
             <div className="table-wrap">
               <table className="tbl">
                 <TableHead cols={COLS} />
                 <tbody>
                   {data.items.map((v) => (
-                    <Row key={v.id} v={v} link={vendorLinks} />
+                    <Row key={v.id} v={v} link={vendorLinks} onOpen={() => setOpen({ id: v.id, name: v.name })} openId={open?.id} />
                   ))}
                 </tbody>
               </table>
@@ -113,7 +130,7 @@ export function PerformanceView() {
   );
 }
 
-function Row({ v, link }: { v: VendorScore; link: boolean }) {
+function Row({ v, link, onOpen, openId }: { v: VendorScore; link: boolean; onOpen: () => void; openId?: string }) {
   return (
     <tr>
       <td>
@@ -121,6 +138,11 @@ function Row({ v, link }: { v: VendorScore; link: boolean }) {
         <span className="cell-sub">
           {v.category ?? '—'} · {v.city ?? '—'}
         </span>
+        {/* ADM-13. On the row rather than a separate page: the drilldown is the same figures for
+            the same window, so it belongs beside the row it explains. */}
+        <button type="button" className="btn btn-ghost btn-small" aria-pressed={openId === v.id} onClick={onOpen}>
+          Scorecard
+        </button>
       </td>
       <td className="num">
         {v.bookings}

@@ -136,6 +136,166 @@ export function toCreateBody(f: CommissionForm): Record<string, unknown> {
   };
 }
 
+// ---------- ADM-28: what one vendor is actually charged ----------
+
+/**
+ * `GET /v1/admin/commission/effective` takes a vendor and, optionally, a moment.
+ *
+ * `at` IN THE PAST IS THE POINT OF THIS SCREEN, not a mistake to guard against: the question it
+ * answers is "why was this booking charged 12% on 3 March", and the server resolves the rules that
+ * covered that instant. That is the opposite of publishing, where a past start is refused — so the
+ * backdating check deliberately does NOT appear here.
+ */
+export function effectiveQuery(vendorId: string, at: string): Record<string, string> {
+  return { vendorId, ...(at.trim() ? { at: new Date(at).toISOString() } : {}) };
+}
+
+export type EffectiveField = 'vendorId' | 'at';
+
+export function effectiveErrors(vendorId: string, at: string): Partial<Record<EffectiveField, string>> {
+  const errors: Partial<Record<EffectiveField, string>> = {};
+  if (!vendorId) errors.vendorId = 'Choose a vendor.';
+  if (at.trim() && Number.isNaN(new Date(at).getTime())) errors.at = 'That is not a real date.';
+  return errors;
+}
+
+/**
+ * Whether the answer came from a published rule or from the platform default.
+ *
+ * `rateFor` returns `ruleId: null` when NO rule covers the moment, and then prices it from
+ * `platform_settings.commissionPercent` — still reporting `scope: 'platform'`, `kind: 'percent'`.
+ * So a null id is NOT "nothing found": it is a real, applicable rate with no rule behind it, and
+ * calling it "no commission" or showing an empty screen would both be wrong.
+ */
+export const isPlatformDefault = (r: Pick<EffectiveRate, 'ruleId'>): boolean => r.ruleId === null;
+
+/** Where the rate came from, in words. */
+export function effectiveSource(r: Pick<EffectiveRate, 'ruleId' | 'scope'>): string {
+  if (isPlatformDefault(r)) return 'The platform default from Settings — no published rate covers this moment.';
+  if (r.scope === 'vendor') return "This vendor's own published rate.";
+  if (r.scope === 'category') return "Their category's published rate — this vendor has none of their own.";
+  return 'The platform-wide published rate.';
+}
+
+// ---------- ADM-27: one rate, many targets ----------
+
+/**
+ * The server's cap on one rollout (`MAX_BULK` in commission.controller.ts). Repeated here only to
+ * refuse before sending; the DTO's `@ArrayMaxSize` is what actually enforces it.
+ */
+export const MAX_BULK = 200;
+
+/** `BulkRuleDto` takes vendors or categories — never the platform, which is a single rate. */
+export type BulkScope = 'vendor' | 'category';
+
+export interface BulkForm {
+  scope: BulkScope;
+  vendorIds: string[];
+  categoryIds: number[];
+  kind: CommissionKind;
+  /** Percent (0–100) for a percent rate, rupees for a flat one — as the single-rule form does. */
+  value: string;
+  effectiveFrom: string;
+  note: string;
+}
+
+export const EMPTY_BULK_FORM: BulkForm = {
+  scope: 'vendor', vendorIds: [], categoryIds: [], kind: 'percent', value: '', effectiveFrom: '', note: '',
+};
+
+/** One skipped target, exactly as `createMany` reports it. */
+export interface BulkSkip {
+  vendorId?: string;
+  categoryId?: number;
+  code: string;
+  message: string;
+}
+
+/** The whole answer. Each target is published on its own, so a partial result is NORMAL here. */
+export interface BulkResult {
+  published: CommissionRule[];
+  skipped: BulkSkip[];
+  publishedCount: number;
+  skippedCount: number;
+}
+
+/** Whichever list the chosen scope reads. The server ignores the other one. */
+export function bulkTargets(f: BulkForm): Array<string | number> {
+  return f.scope === 'vendor' ? f.vendorIds : f.categoryIds;
+}
+
+/** Tick or untick one target; returns a new form. Never mutates the one passed in. */
+export function toggleBulkTarget(f: BulkForm, id: string | number): BulkForm {
+  if (f.scope === 'vendor') {
+    const on = f.vendorIds.includes(id as string);
+    return { ...f, vendorIds: on ? f.vendorIds.filter((v) => v !== id) : [...f.vendorIds, id as string] };
+  }
+  const on = f.categoryIds.includes(id as number);
+  return { ...f, categoryIds: on ? f.categoryIds.filter((c) => c !== id) : [...f.categoryIds, id as number] };
+}
+
+export type BulkField = 'targets' | 'value' | 'effectiveFrom';
+
+/**
+ * What is wrong with a rollout before it is sent.
+ *
+ * The value and date rules are the single-rule ones — same server, same `create` per target — so
+ * they are delegated rather than restated, and cannot drift from the form beside them. What is
+ * extra here is the target list: empty and over-the-cap are both things the server refuses, and
+ * an admin should learn that before composing two hundred rows.
+ */
+export function bulkFormErrors(f: BulkForm, advancePercent: number): Partial<Record<BulkField, string>> {
+  const errors: Partial<Record<BulkField, string>> = {};
+  const targets = bulkTargets(f);
+
+  if (targets.length === 0) {
+    errors.targets = f.scope === 'vendor' ? 'Choose at least one vendor.' : 'Choose at least one category.';
+  } else if (targets.length > MAX_BULK) {
+    errors.targets = `At most ${MAX_BULK} at a time. Split this into smaller rollouts.`;
+  } else if (new Set(targets).size !== targets.length) {
+    errors.targets = 'Each vendor or category once, please.';
+  }
+
+  // The single-rule checks, reused exactly: one rate is being published, just to many targets.
+  const single = formErrors(
+    { scope: f.scope, categoryId: 'n/a', vendorId: 'n/a', kind: f.kind, value: f.value, effectiveFrom: f.effectiveFrom, note: f.note },
+    advancePercent,
+  );
+  if (single.value) errors.value = single.value;
+  if (single.effectiveFrom) errors.effectiveFrom = single.effectiveFrom;
+  return errors;
+}
+
+/** The form as `BulkRuleDto` wants it. Only call this when `bulkFormErrors` is empty. */
+export function toBulkBody(f: BulkForm): Record<string, unknown> {
+  return {
+    scope: f.scope,
+    ...(f.scope === 'vendor' ? { vendorIds: f.vendorIds } : { categoryIds: f.categoryIds }),
+    kind: f.kind,
+    ...(f.kind === 'percent' ? { percent: Number(f.value.trim()) } : { fixedPaise: rupeesToPaise(f.value.trim()) }),
+    ...(f.effectiveFrom ? { effectiveFrom: new Date(f.effectiveFrom).toISOString() } : {}),
+    ...(f.note.trim() ? { note: f.note.trim() } : {}),
+  };
+}
+
+/**
+ * The outcome in one sentence.
+ *
+ * Partial is the ordinary case, not an error: each target is published independently, so some
+ * moving and some not is a state the rules list already shows. The wording never calls a rollout
+ * that published nothing a success.
+ */
+export function summariseBulk(r: Pick<BulkResult, 'publishedCount' | 'skippedCount'>): string {
+  if (r.publishedCount === 0) return `Nothing was published. ${r.skippedCount} skipped — see the reasons below.`;
+  if (r.skippedCount === 0) return `${r.publishedCount} published.`;
+  return `${r.publishedCount} published, ${r.skippedCount} skipped — see the reasons below.`;
+}
+
+/** A skipped target in words: the server's own message, with its reason named when we know it. */
+export function describeSkip(s: BulkSkip, nameOf: (s: BulkSkip) => string): string {
+  return `${nameOf(s)} — ${RULE_ERRORS[s.code] ?? s.message}`;
+}
+
 /** The server's refusals, in words an admin can act on. */
 export const RULE_ERRORS: Record<string, string> = {
   COMMISSION_OVERLAPS: 'Another rate for this already covers part of that period. End it first.',

@@ -11,10 +11,14 @@ import { useUrlState } from '@/hooks/useUrlState';
 import { api } from '@/lib/api';
 import { isApiError } from '@/lib/errors';
 import {
-  AUDIENCE_LABELS, BODY_MAX, BROADCAST_ERRORS, BROADCAST_STATUS, BROADCAST_STATUSES, TITLE_MAX, targetSummary, validate,
+  AUDIENCE_LABELS, BODY_MAX, BROADCAST_ERRORS, BROADCAST_STATUS, BROADCAST_STATUSES, canEditBroadcast, createSchedule,
+  hasDeliveryLog, scheduleError, TITLE_MAX, targetSummary, validate,
   type Audience, type Broadcast, type BroadcastForm, type BroadcastPage, type BroadcastPreview, type BroadcastStatus,
 } from '@/lib/broadcasts';
 import type { CouponLookup } from '@/lib/coupons';
+import { DeliveryLog } from './DeliveryLog';
+import { EditBroadcast } from './EditBroadcast';
+import { ScheduleAt, ScheduleWarnings } from './ScheduleFields';
 
 const COLS: Col[] = [
   { label: 'Announcement' },
@@ -126,14 +130,18 @@ export function BroadcastsView() {
       {composing ? (
         <Compose lookup={lookup.data} onClose={() => setComposing(false)} onDone={() => state.reload()} />
       ) : null}
-      {open ? <Detail id={open} onClose={() => setOpen(null)} onChanged={() => state.reload()} /> : null}
+      {open ? <Detail id={open} lookup={lookup.data} onClose={() => setOpen(null)} onChanged={() => state.reload()} /> : null}
     </div>
   );
 }
 
 function Compose({ lookup, onClose, onDone }: { lookup: CouponLookup | undefined; onClose: () => void; onDone: () => void }) {
   const [form, setForm] = useState<BroadcastForm>(EMPTY);
+  // ADM-41b. Draft is the default and is exactly what this form did before.
+  const [later, setLater] = useState(false);
+  const [at, setAt] = useState('');
   const errors = validate(form);
+  const whenProblem = later ? scheduleError(at) : null;
   const set = <K extends keyof BroadcastForm>(key: K, value: BroadcastForm[K]) => setForm((f) => ({ ...f, [key]: value }));
   const toggle = (key: 'cityIds' | 'categoryIds', id: number) =>
     set(key, form[key].includes(id) ? form[key].filter((x) => x !== id) : [...form[key], id]);
@@ -141,12 +149,16 @@ function Compose({ lookup, onClose, onDone }: { lookup: CouponLookup | undefined
   return (
     <FormDialog
       title="Write an announcement"
-      confirmLabel="Save as a draft"
+      confirmLabel={later ? 'Schedule it' : 'Save as a draft'}
       busyLabel="Saving…"
-      valid={Object.keys(errors).length === 0}
+      valid={Object.keys(errors).length === 0 && whenProblem === null}
       describeError={describe}
-      onConfirm={() => api.post('/v1/admin/broadcasts', form)}
-      successMessage="Saved. Open it to preview who it reaches, then send."
+      onConfirm={() => api.post('/v1/admin/broadcasts', { ...form, ...createSchedule(later ? { mode: 'set', at } : { mode: 'draft' }) })}
+      successMessage={
+        later
+          ? 'Scheduled. It goes out on its own at that time; open it to preview who it reaches.'
+          : 'Saved. Open it to preview who it reaches, then send.'
+      }
       onClose={onClose}
       onDone={onDone}
     >
@@ -204,6 +216,23 @@ function Compose({ lookup, onClose, onDone }: { lookup: CouponLookup | undefined
               ))}
             </div>
           </fieldset>
+
+          {/* ADM-41b. Unticked is the old behaviour exactly: a draft, with no scheduledAt sent. */}
+          <fieldset className="field">
+            <legend>When</legend>
+            <label className="check">
+              <input type="checkbox" checked={later} onChange={(e) => setLater(e.target.checked)} />
+              <span>Send it automatically at a set time</span>
+            </label>
+            {later ? (
+              <>
+                <ScheduleAt id="bc-when" value={at} onChange={setAt} />
+                <ScheduleWarnings />
+              </>
+            ) : (
+              <p className="hint">Leave this unticked to save a draft and send it yourself.</p>
+            )}
+          </fieldset>
         </>
       )}
     </FormDialog>
@@ -211,11 +240,13 @@ function Compose({ lookup, onClose, onDone }: { lookup: CouponLookup | undefined
 }
 
 /** One announcement: what it says, who it would reach, and — once sent — who it did. */
-function Detail({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+function Detail({ id, lookup, onClose, onChanged }: { id: string; lookup: CouponLookup | undefined; onClose: () => void; onChanged: () => void }) {
   const state = useApiQuery<Broadcast>(`/v1/admin/broadcasts/${id}`);
   const preview = useApiQuery<BroadcastPreview>(`/v1/admin/broadcasts/${id}/preview`);
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  /** ADM-41: editing before it goes, and the delivery log after. */
+  const [editing, setEditing] = useState(false);
 
   return (
     <div className="box stack" role="region" aria-label="Announcement">
@@ -271,15 +302,38 @@ function Detail({ id, onClose, onChanged }: { id: string; onClose: () => void; o
               )}
             </QueryView>
 
-            {b.status === 'draft' || b.status === 'scheduled' ? (
+            {/* ADM-41. Shown only once it has gone: the rows are written by the send, so before
+                one this list is empty by construction. */}
+            {hasDeliveryLog(b.status) ? <DeliveryLog broadcastId={b.id} /> : null}
+
+            {canEditBroadcast(b.status) ? (
               <div className="btn-row">
                 <button type="button" className="btn btn-primary" onClick={() => setSending(true)}>
                   Send it
+                </button>
+                {/* ADM-41. Editable exactly while the server says so — draft or scheduled. */}
+                <button type="button" className="btn" onClick={() => setEditing(true)}>
+                  Edit
                 </button>
                 <button type="button" className="btn btn-danger-outline" onClick={() => setCancelling(true)}>
                   Cancel this announcement
                 </button>
               </div>
+            ) : null}
+
+            {editing ? (
+              <EditBroadcast
+                broadcast={b}
+                lookup={lookup}
+                onClose={() => setEditing(false)}
+                onDone={() => {
+                  state.reload();
+                  // The audience is recomputed from the saved targeting, so the preview must go
+                  // with it — otherwise the counts beside it would describe the old wording.
+                  preview.reload();
+                  onChanged();
+                }}
+              />
             ) : null}
 
             {sending ? (
